@@ -115,10 +115,11 @@ Règles :
 - Au jalon 1 (sans journal persistant ni signature), `log.tree_head.signature`, `log_id` et `anchors` sont absents ; le vérificateur les traite comme optionnels pour la version 1.
 
 Valeurs acceptées en version 1 (toute autre valeur rend la preuve invalide) :
-- **Nom de fichier** : 1 à 255 caractères (points de code Unicode), sans `/`, `\` ni caractère nul, différent de `.` et `..`. C'est un nom, jamais un chemin.
+- **Nom de fichier** : 1 à 255 caractères (points de code Unicode), en Unicode valide (sans surrogate isolé), sans `/`, `\` ni caractère nul, différent de `.` et `..`. C'est un nom, jamais un chemin.
 - **Hexadécimal** : minuscules uniquement, 64 chiffres pour les champs de 32 octets (sel, empreintes, hashes).
-- **Horodatage** : UTC à la seconde, sous la forme `2026-12-12T09:30:00Z`.
+- **Horodatage** : UTC à la seconde, sous la forme `2026-12-12T09:30:00Z`. Date et heure réelles : années 0001 à 9999, heures 00 à 23, secondes 00 à 59 (pas de seconde intercalaire).
 - **Entiers** : de 0 à 2^53 − 1, sans décimale ni exposant ; `-0` est refusé.
+- **Chemin d'inclusion** : 64 éléments maximum.
 - **Taille du fichier de preuve** : 256 Kio maximum.
 
 ## 6. Structure du repo et stack

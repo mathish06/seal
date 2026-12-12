@@ -284,6 +284,12 @@
       "error": "invalid_proof"
     },
     {
+      "name": "leap second",
+      "content": "68656c6c6f20776f726c64",
+      "proof": "{\"format\":\"seal-proof\",\"log\":{\"inclusion_path\":[],\"leaf_hash\":\"f9e88a095046f7f142b43a2b0ec0e3dfc3e2503c1d34be7b5767f11eb4ad9c43\",\"leaf_index\":0,\"tree_head\":{\"root_hash\":\"f9e88a095046f7f142b43a2b0ec0e3dfc3e2503c1d34be7b5767f11eb4ad9c43\",\"timestamp\":\"2016-12-31T23:59:60Z\",\"tree_size\":1}},\"subject\":{\"digests\":{\"blake3\":\"03897457fc3f346aabfe31064d1189cdadc7ac0cfe7df7a9da508672c1b9ed79\",\"sha256\":\"a909435c0e055351ffb781d9f84d265c5ee1c63ec8d37e88e6aaebfd76c8eedb\"},\"filename\":\"piece-12.pdf\",\"salt\":\"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\",\"size\":11},\"version\":1}",
+      "error": "invalid_proof"
+    },
+    {
       "name": "negative zero",
       "content": "68656c6c6f20776f726c64",
       "proof": "{\"format\":\"seal-proof\",\"log\":{\"inclusion_path\":[],\"leaf_hash\":\"f9e88a095046f7f142b43a2b0ec0e3dfc3e2503c1d34be7b5767f11eb4ad9c43\",\"leaf_index\":-0,\"tree_head\":{\"root_hash\":\"f9e88a095046f7f142b43a2b0ec0e3dfc3e2503c1d34be7b5767f11eb4ad9c43\",\"timestamp\":\"2026-12-12T09:30:00Z\",\"tree_size\":1}},\"subject\":{\"digests\":{\"blake3\":\"03897457fc3f346aabfe31064d1189cdadc7ac0cfe7df7a9da508672c1b9ed79\",\"sha256\":\"a909435c0e055351ffb781d9f84d265c5ee1c63ec8d37e88e6aaebfd76c8eedb\"},\"filename\":\"piece-12.pdf\",\"salt\":\"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\",\"size\":11},\"version\":1}",
