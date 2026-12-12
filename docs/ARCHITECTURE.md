@@ -114,6 +114,13 @@ Règles :
 - L'ancrage OpenTimestamps passe de `pending` à `confirmed` via `seal upgrade`.
 - Au jalon 1 (sans journal persistant ni signature), `log.tree_head.signature`, `log_id` et `anchors` sont absents ; le vérificateur les traite comme optionnels pour la version 1.
 
+Valeurs acceptées en version 1 (toute autre valeur rend la preuve invalide) :
+- **Nom de fichier** : 1 à 255 caractères (points de code Unicode), sans `/`, `\` ni caractère nul, différent de `.` et `..`. C'est un nom, jamais un chemin.
+- **Hexadécimal** : minuscules uniquement, 64 chiffres pour les champs de 32 octets (sel, empreintes, hashes).
+- **Horodatage** : UTC à la seconde, sous la forme `2026-12-12T09:30:00Z`.
+- **Entiers** : de 0 à 2^53 − 1, sans décimale ni exposant ; `-0` est refusé.
+- **Taille du fichier de preuve** : 256 Kio maximum.
+
 ## 6. Structure du repo et stack
 
 ```
