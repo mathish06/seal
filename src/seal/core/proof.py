@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""In-memory form of a version 1 proof. An instance that exists is well formed."""
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+from seal.core.digests import DIGEST_SIZE, SALT_SIZE, FileDigests
+from seal.core.errors import InvalidProofError
+from seal.core.merkle import HASH_SIZE
+
+MAX_PATH_LENGTH = 64
+MAX_FILENAME_LENGTH = 255
+# Largest integer that every JSON implementation reads exactly (RFC 8785 relies on it).
+MAX_INTEGER = 2**53 - 1
+
+_FORBIDDEN_IN_FILENAME = frozenset("/\\\0")
+
+
+@dataclass(frozen=True, slots=True)
+class Subject:
+    """The sealed file. The filename is a hint for humans: nothing authenticates it."""
+
+    filename: str
+    salt: bytes = field(repr=False)  # a repr can end up in a log, the salt must not
+    digests: FileDigests
+
+    def __post_init__(self) -> None:
+        _check_filename(self.filename)
+        _check_length(self.salt, SALT_SIZE, "salt")
+        _check_length(self.digests.sha256, DIGEST_SIZE, "sha256")
+        _check_length(self.digests.blake3, DIGEST_SIZE, "blake3")
+        _check_integer(self.digests.size, "size")
+
+
+@dataclass(frozen=True, slots=True)
+class TreeHead:
+    """State of the log. The timestamp is only a claim until the head is signed."""
+
+    tree_size: int
+    root_hash: bytes
+    timestamp: datetime
+
+    def __post_init__(self) -> None:
+        _check_integer(self.tree_size, "tree_size")
+        _check_length(self.root_hash, HASH_SIZE, "root_hash")
+        if self.timestamp.utcoffset() != timedelta(0) or self.timestamp.microsecond:
+            raise InvalidProofError("timestamp must be in UTC, without fractional seconds")
+
+
+@dataclass(frozen=True, slots=True)
+class LogEntry:
+    """Position of the file in the log, and the path from its leaf to the root."""
+
+    leaf_index: int
+    leaf_hash: bytes
+    inclusion_path: tuple[bytes, ...]
+    tree_head: TreeHead
+
+    def __post_init__(self) -> None:
+        _check_integer(self.leaf_index, "leaf_index")
+        _check_length(self.leaf_hash, HASH_SIZE, "leaf_hash")
+        if len(self.inclusion_path) > MAX_PATH_LENGTH:
+            raise InvalidProofError(f"inclusion_path has more than {MAX_PATH_LENGTH} elements")
+        for element in self.inclusion_path:
+            _check_length(element, HASH_SIZE, "inclusion_path element")
+
+
+@dataclass(frozen=True, slots=True)
+class Proof:
+    """A version 1 proof."""
+
+    subject: Subject
+    log: LogEntry
+
+
+def _check_length(value: bytes, size: int, name: str) -> None:
+    if len(value) != size:
+        raise InvalidProofError(f"{name} must be {size} bytes")
+
+
+def _check_integer(value: int, name: str) -> None:
+    if not 0 <= value <= MAX_INTEGER:
+        raise InvalidProofError(f"{name} is out of range")
+
+
+def _check_filename(name: str) -> None:
+    """Accept a bare file name only, so that no reader can mistake it for a path."""
+    if not 1 <= len(name) <= MAX_FILENAME_LENGTH:
+        raise InvalidProofError(f"filename must have 1 to {MAX_FILENAME_LENGTH} characters")
+    if name in {".", ".."} or not _FORBIDDEN_IN_FILENAME.isdisjoint(name):
+        raise InvalidProofError("filename must not contain a path")
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        raise InvalidProofError("filename is not valid Unicode") from None
