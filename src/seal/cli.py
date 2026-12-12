@@ -8,6 +8,7 @@ a verdict (unreadable file, invalid proof, wrong usage, crash, closed output).
 import contextlib
 import os
 import sys
+import tempfile
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -104,16 +105,38 @@ def _read_proof(path: Path) -> Proof:
 
 
 def _write_new_file(path: Path, content: bytes) -> None:
-    """Create a private file, or leave nothing behind: half a proof is worse than none."""
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    """Create a private file atomically: after a crash, it is complete or absent.
+
+    The temporary file sits in the same directory because a file system can only publish
+    its own files in one step. It keeps the proof suffix, so that a leftover from a crash,
+    which holds a salt, is ignored by git like any proof.
+    """
+    descriptor, name = tempfile.mkstemp(prefix=".tmp-", suffix=PROOF_SUFFIX, dir=path.parent)
+    temporary = Path(name)
     try:
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-    except BaseException:  # Ctrl+C included
-        path.unlink(missing_ok=True)
+        _publish(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _publish(temporary: Path, path: Path) -> None:
+    """Give a complete file its final name, without replacing an existing proof.
+
+    os.replace would silently destroy a proof created in the meantime, and its salt with
+    it. os.link is atomic too, but refuses an existing target.
+    """
+    try:
+        os.link(temporary, path)
+    except FileExistsError:
         raise
+    except OSError:  # no hard links here, on exFAT for instance: a tiny race remains
+        if os.path.lexists(path):
+            raise FileExistsError from None
+        os.replace(temporary, path)
 
 
 def _printable(text: str) -> str:

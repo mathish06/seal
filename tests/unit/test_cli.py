@@ -3,6 +3,7 @@
 
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -174,7 +175,63 @@ def test_a_failed_write_leaves_no_proof_behind(
     result = run("file", path)
 
     assert result.exit_code not in {0, 1}
+    assert list(tmp_path.iterdir()) == [path]
+
+
+KILLED_WHILE_WRITING = """
+import os, signal
+from seal.cli import main
+
+def lose_power(descriptor):
+    os.ftruncate(descriptor, 100)  # only part of the proof reached the disk
+    os.kill(os.getpid(), signal.SIGKILL)
+
+os.fsync = lose_power
+main()
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+def test_a_kill_during_the_write_leaves_no_partial_proof(tmp_path: Path) -> None:
+    """SIGKILL runs no cleanup code, like a power cut: only an atomic write survives it."""
+    path = tmp_path / "a.txt"
+    path.write_bytes(b"x")
+
+    command = [sys.executable, "-c", KILLED_WHILE_WRITING, "file", str(path)]
+    result = subprocess.run(command, check=False)  # noqa: S603
+
+    assert result.returncode == -signal.SIGKILL
     assert not proof_of(path).exists()
+    assert run("file", path).exit_code == 0
+    assert run("verify", path).exit_code == 0
+    # The leftover is next to the proof, since a rename is only atomic within a file system.
+    # It holds a salt, so its name must match the *.seal.json rule of .gitignore.
+    (leftover,) = set(tmp_path.iterdir()) - {path, proof_of(path)}
+    assert leftover.name.endswith(".seal.json")
+
+
+@pytest.mark.parametrize("already_sealed", [False, True])
+def test_sealing_works_without_hard_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, already_sealed: bool
+) -> None:
+    path = tmp_path / "a.txt"
+    path.write_bytes(b"x")
+
+    def unsupported(*_: object) -> None:
+        if already_sealed:
+            proof_of(path).write_bytes(b"precious")
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr("seal.cli.os.link", unsupported)
+    result = run("file", path)
+
+    assert set(tmp_path.iterdir()) == {path, proof_of(path)}
+    if already_sealed:
+        assert result.exit_code == 2
+        assert proof_of(path).read_bytes() == b"precious"
+    else:
+        assert result.exit_code == 0
+        assert run("verify", path).exit_code == 0
 
 
 def test_a_proof_created_during_sealing_is_not_overwritten(
