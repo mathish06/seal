@@ -281,6 +281,28 @@ def test_a_failed_cleanup_is_a_warning_not_a_failed_seal(
     assert run("verify", path).exit_code == 0
 
 
+def test_a_failed_cleanup_does_not_hide_a_failed_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "a.txt"
+    path.write_bytes(b"x")
+
+    def disk_full(_: int) -> None:
+        raise OSError(28, "No space left on device")
+
+    def locked(*_: object, **__: object) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("seal.cli.os.fsync", disk_full)
+    monkeypatch.setattr("seal.cli.Path.unlink", locked)
+    result = run("file", path)
+
+    assert result.exit_code == 2
+    assert "No space left on device" in result.output
+    assert "Sealed" not in result.output
+    assert not proof_of(path).exists()
+
+
 def test_a_proof_created_during_sealing_is_not_overwritten(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
