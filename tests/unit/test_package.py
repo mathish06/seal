@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Smoke test: the package is installed and importable."""
 
 from importlib.metadata import version

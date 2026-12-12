@@ -132,6 +132,8 @@ seal/
 │   ├── property/      # hypothesis
 │   └── vectors/       # vecteurs de test figés (JSON)
 ├── docs/
+├── .githooks/         # hook pre-push : ruff, mypy, pytest
+├── LICENSE            # AGPL-3.0 (verifier/LICENSE : Apache-2.0)
 └── pyproject.toml
 ```
 
@@ -150,6 +152,8 @@ seal/
 
 `Signer` et `Anchor` sont des interfaces (`typing.Protocol`) : on ajoute ML-DSA ou un nouvel ancrage sans toucher au reste.
 
+**Licences** : AGPL-3.0-or-later pour tout le projet, sauf `verifier/` en Apache-2.0, pour que chacun puisse intégrer la vérification dans ses propres outils. Chaque fichier source porte un en-tête `SPDX-License-Identifier`. Un CLA (accord de licence de contributeur) sera requis pour toute contribution externe.
+
 ## 7. Jalons
 
 Chaque jalon est livré et testé avant le suivant. Il est fini quand son critère passe en CI.
@@ -160,19 +164,29 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
    Fini quand : une réécriture simulée d'une ancienne entrée est détectée.
 3. **Signatures** : interface Signer, SLH-DSA sur chaque tête.
    Fini quand : une tête altérée ou signée par une autre clé est rejetée.
+
+   **Étape « Publication »** (entre les jalons 3 et 4 ; le dépôt reste privé jusque-là), dans cet ordre :
+   - `README.md` : pitch, GIF, schéma, threat model, usage, statut, avertissement « non audité » ;
+   - `SECURITY.md` ;
+   - texte du CLA et `CONTRIBUTING.md` qui y renvoie ;
+   - scan `gitleaks` de tout l'historique git ;
+   - description et topics GitHub ;
+   - passage du dépôt en public, puis protection de `main` (checks `quality` et `security` obligatoires).
+
+   Fini quand : le dépôt est public, le scan ne remonte rien et `main` refuse un merge dont un check échoue.
+
 4. **Ancrages** : OpenTimestamps + RFC 3161, `seal upgrade`.
    Fini quand : une preuve passe de `pending` à `confirmed` sur un vrai bloc Bitcoin.
 5. **API + vérificateur autonome**.
    Fini quand : le vérificateur valide une preuve sans importer le package `seal`.
-6. **Page web de démo + README** : hash côté navigateur, GIF de démo, threat model publié.
+6. **Page web de démo** : hash côté navigateur, GIF de la démo web ajouté au README.
    Fini quand : la démo « un pixel modifié → ALTÉRÉ » tourne en ligne.
 
-**Conventions** : `main` toujours verte, une branche par jalon, Conventional Commits, CI GitHub Actions (ruff, mypy strict, pytest + hypothesis), une issue par tâche, un milestone GitHub par jalon. Repo public dès le jalon 1.
+**Conventions** : `main` toujours verte, une branche par jalon, Conventional Commits, CI GitHub Actions (ruff, mypy strict, pytest + hypothesis), une issue par tâche, un milestone GitHub par jalon. Dépôt privé jusqu'à l'étape « Publication » ; d'ici là, le hook pre-push local compense en partie l'absence de protection de branche, et on vérifie que la CI est verte avant tout merge.
 
 ## 8. Décisions ouvertes
 
 - [ ] Nom du projet (« Seal » provisoire, probablement déjà pris sur PyPI et GitHub : à vérifier).
-- [ ] Licence : Apache-2.0 ou AGPL-3.0.
 - [ ] Fréquence de publication des têtes de journal : par lot toutes les N minutes, ou à chaque dépôt.
 - [ ] Hash côté navigateur : SHA-256 via WebCrypto, BLAKE3 via WASM ; vérifier la taille du bundle.
 - [ ] Gestion de la clé SLH-DSA du journal : fichier chiffré en dev, rotation documentée dans le format.

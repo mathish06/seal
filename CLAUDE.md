@@ -35,7 +35,7 @@ Le nom « Seal » est provisoire.
 - Dépendances : pas de paquet pour ce qui tient en moins de 20 lignes de bibliothèque standard ; toute nouvelle dépendance est demandée avant d'être ajoutée.
 - Lisibilité auditable : 300 lignes utiles max par fichier, 40 par fonction, 3 niveaux d'imbrication max (retours anticipés).
 - Tests négatifs obligatoires : pour chaque champ de la preuve, inverser un bit doit faire échouer `verify`.
-- La CI exécute aussi `bandit -r src` et `semgrep --config p/python` ; un échec bloque le merge.
+- La CI exécute aussi `bandit -r src` et `semgrep --config p/python` ; un échec bloque le merge (règle à respecter à la main tant que `main` n'est pas protégée, voir « Publication et licences »).
 - Avant de déclarer une tâche finie, lancer le sous-agent `security-auditor` sur le diff et corriger ce qu'il rejette.
 
 ## Architecture (résumé)
@@ -65,10 +65,12 @@ Dépendances entre modules : `core` ← `log` ← `api`/`cli` ; `signers` et `an
 - `uv run ruff check . && uv run ruff format --check .` — lint et format
 - `uv run mypy --strict src` — typage
 - Une tâche n'est terminée que si ces quatre commandes passent.
+- `git config core.hooksPath .githooks` — active le hook pre-push (ruff, mypy, pytest), une fois par clone.
 
 ## Conventions
 
-- Code, noms, docstrings, commentaires et messages de commit **en anglais** (repo public). Les échanges avec moi peuvent être en français.
+- Code, noms, docstrings, commentaires et messages de commit **en anglais** (repo destiné à être public). Les échanges avec moi peuvent être en français.
+- Première ligne de chaque fichier source (après un éventuel shebang) : `# SPDX-License-Identifier: AGPL-3.0-or-later`, ou `Apache-2.0` dans `verifier/`.
 - Type hints partout, `mypy --strict` sans `# type: ignore` non justifié.
 - Types immuables pour les données crypto : `@dataclass(frozen=True, slots=True)`, `bytes` (jamais `str` pour un hash en interne ; hex uniquement à la sérialisation).
 - Erreurs explicites : exceptions dédiées (`InvalidProofError`, `UnsupportedVersionError`…), jamais de `assert` pour valider une entrée.
@@ -89,6 +91,12 @@ Dépendances entre modules : `core` ← `log` ← `api`/`cli` ; `signers` et `an
 5. **Demander avant** d'ajouter une dépendance, de changer le format de preuve ou de s'écarter de `docs/ARCHITECTURE.md`.
 6. Expliquer brièvement les choix crypto dans le code (pourquoi, pas quoi) : c'est un projet d'apprentissage.
 
+## Publication et licences
+
+- Dépôt **privé jusqu'à la fin du jalon 3**. Le passage en public suit l'étape « Publication » de `docs/ARCHITECTURE.md` §7 (README, SECURITY.md, CLA, scan gitleaks, protection de `main`). Ne jamais changer la visibilité du dépôt sans ma demande explicite.
+- Licences : AGPL-3.0-or-later pour le projet, Apache-2.0 pour `verifier/`.
+- Un CLA sera requis pour toute contribution externe : ne pas merger de contribution externe sans lui.
+
 ## Jalon en cours
 
 **Jalon 1 — Core** : double empreinte salée en streaming, Merkle tree RFC 9162 maison, preuves d'inclusion, format de preuve v1 (JSON canonique), CLI minimale `seal file` / `verify` en local (sans journal persistant, sans signature, sans ancrage).
@@ -97,7 +105,6 @@ Fini quand : `seal file` puis `verify` passent, les tests property tournent, les
 ## Décisions ouvertes — ne pas trancher seul
 
 - Nom du projet (« Seal » provisoire).
-- Licence : Apache-2.0 ou AGPL-3.0.
 - Fréquence de publication des têtes de journal (par lot ou à chaque dépôt).
 - Gestion et rotation de la clé SLH-DSA du journal.
 - Second vérificateur dans un autre langage (Go ou Rust).

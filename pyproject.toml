@@ -2,6 +2,9 @@
 name = "seal"
 version = "0.1.0"
 description = "Prove that a file existed at a given date and has not changed since, without publishing it."
+# Covers the `seal` package only: verifier/ is Apache-2.0 and is not part of this distribution.
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "blake3>=1.0.12",
