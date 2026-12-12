@@ -2,10 +2,11 @@
 """Command line interface. The core is pure, so all file access happens here.
 
 Exit codes: 0 for success, 1 when the file was altered, 2 for anything that prevents
-a verdict (unreadable file, invalid proof, wrong usage).
+a verdict (unreadable file, invalid proof, wrong usage, crash, closed output).
 """
 
 import os
+import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,18 +44,20 @@ def seal_file(
 ) -> None:
     """Seal a file: write a proof that lets anyone check it has not changed."""
     target = output or _default_proof_path(path)
-    if target.exists():
-        _fail(f"{_printable(target.name)} already exists, and replacing it would lose its salt")
-    salt = new_salt()
     try:
+        if target.exists():  # spares a long hash, but only _write_new_file is free of races
+            raise FileExistsError
+        salt = new_salt()
         digests = hash_chunks(salt, read_chunks(path))
         proof = seal_digests(path.name, salt, digests, datetime.now(UTC).replace(microsecond=0))
         _write_new_file(target, encode_proof(proof))
+    except FileExistsError:
+        _fail(f"{_printable(target.name)} already exists, and replacing it would lose its salt")
     except OSError as error:
         _fail(f"cannot seal the file: {error.strerror}")
     except SealError as error:
         _fail(f"cannot seal the file: {error}")
-    typer.echo(f"Sealed. Keep this proof with the file: {_printable(str(target))}")
+    _say(f"Sealed. Keep this proof with the file: {_printable(str(target))}")
 
 
 @app.command("verify")
@@ -74,9 +77,9 @@ def verify_file(
         _fail(f"ALTERED: {error}", EXIT_ALTERED)
     except SealError as error:
         _fail(f"INVALID PROOF: {error}")
-    typer.echo("VALID: the file matches this proof, byte for byte.")
-    typer.echo(LIMITS)
-    typer.echo(
+    _say("VALID: the file matches this proof, byte for byte.")
+    _say(LIMITS)
+    _say(
         f"Not authenticated: filename {_printable(proof.subject.filename)}, "
         f"timestamp {proof.log.tree_head.timestamp.isoformat()}"
     )
@@ -107,7 +110,7 @@ def _write_new_file(path: Path, content: bytes) -> None:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-    except OSError:
+    except BaseException:  # Ctrl+C included
         path.unlink(missing_ok=True)
         raise
 
@@ -120,6 +123,33 @@ def _printable(text: str) -> str:
     )
 
 
+def _say(message: str, *, err: bool = False) -> None:
+    """Print a message without letting the output stream change the exit code.
+
+    Left alone, a character the terminal cannot encode or a closed pipe would end the
+    program with code 1, and an intact file would be reported as altered.
+    """
+    stream = sys.stderr if err else sys.stdout
+    encoding = stream.encoding or "utf-8"
+    try:
+        typer.echo(message.encode(encoding, "backslashreplace").decode(encoding), err=err)
+    except OSError:
+        # Python flushes again on exit: give it somewhere to write.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
+        if not err:
+            raise typer.Exit(EXIT_ERROR) from None
+
+
 def _fail(message: str, code: int = EXIT_ERROR) -> NoReturn:
-    typer.echo(message, err=True)
+    _say(message, err=True)
     raise typer.Exit(code)
+
+
+def main() -> None:
+    """Entry point: turn a crash into code 2, because Python would exit with 1."""
+    try:
+        app()
+    except Exception as error:
+        # Only the type: the message of an unexpected error could contain anything.
+        _say(f"internal error: {type(error).__name__}", err=True)
+        sys.exit(EXIT_ERROR)

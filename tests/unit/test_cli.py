@@ -4,13 +4,16 @@
 import json
 import os
 import stat
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner, Result
 
-from seal.cli import CHUNK_SIZE, app, read_chunks
-from seal.core.codec import decode_proof, encode_proof
+from seal.cli import CHUNK_SIZE, app, main, read_chunks
+from seal.core.codec import MAX_PROOF_SIZE, decode_proof, encode_proof
+from seal.core.errors import InvalidProofError
 
 runner = CliRunner()
 
@@ -156,18 +159,135 @@ def test_files_are_read_in_bounded_chunks(tmp_path: Path) -> None:
     assert [len(chunk) for chunk in read_chunks(path)] == [1024 * 1024, 1024 * 1024, 5]
 
 
+@pytest.mark.parametrize("failure", [OSError(28, "No space left on device"), KeyboardInterrupt()])
 def test_a_failed_write_leaves_no_proof_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: BaseException
+) -> None:
+    path = tmp_path / "a.txt"
+    path.write_bytes(b"x")
+
+    def fail(_: int) -> None:
+        raise failure
+
+    monkeypatch.setattr("seal.cli.os.fsync", fail)
+    result = run("file", path)
+
+    assert result.exit_code not in {0, 1}
+    assert not proof_of(path).exists()
+
+
+def test_a_proof_created_during_sealing_is_not_overwritten(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "a.txt"
     path.write_bytes(b"x")
 
-    def disk_full(_: int) -> None:
-        raise OSError(28, "No space left on device")
+    def another_process_seals_first() -> bytes:
+        proof_of(path).write_bytes(b"precious")
+        return bytes(32)
 
-    monkeypatch.setattr("seal.cli.os.fsync", disk_full)
+    monkeypatch.setattr("seal.cli.new_salt", another_process_seals_first)
     result = run("file", path)
 
     assert result.exit_code == 2
-    assert "No space left" in result.output
-    assert not proof_of(path).exists()
+    assert "already exists" in result.output
+    assert proof_of(path).read_bytes() == b"precious"
+
+
+def test_a_proof_is_not_written_through_a_dangling_symlink(tmp_path: Path) -> None:
+    path, elsewhere = tmp_path / "a.txt", tmp_path / "elsewhere"
+    path.write_bytes(b"x")
+    proof_of(path).symlink_to(elsewhere)
+
+    assert run("file", path).exit_code == 2
+    assert not elsewhere.exists()
+
+
+def test_a_name_too_long_for_its_proof_is_a_clean_error(tmp_path: Path) -> None:
+    path = tmp_path / ("x" * 250)
+    path.write_bytes(b"x")
+
+    result = run("file", path)
+
+    assert result.exit_code == 2
+    assert "cannot seal the file" in result.output
+    assert run("file", path, "--output", tmp_path / "short.json").exit_code == 0
+
+
+def test_an_oversized_proof_is_not_read_entirely(
+    sealed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sizes = []
+
+    def record(raw: bytes) -> None:
+        sizes.append(len(raw))
+        raise InvalidProofError("stop here")
+
+    proof_of(sealed).write_bytes(b" " * (2 * MAX_PROOF_SIZE))
+    monkeypatch.setattr("seal.cli.decode_proof", record)
+    run("verify", sealed)
+
+    assert sizes == [MAX_PROOF_SIZE + 1]
+
+
+def test_a_crash_is_not_reported_as_an_altered_file(
+    sealed: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Python exits with 1 on a crash, and 1 means ALTERED here."""
+
+    def crash(salt: bytes, _: object) -> None:
+        raise RuntimeError(salt.hex())
+
+    salt = decode_proof(proof_of(sealed).read_bytes()).subject.salt
+    monkeypatch.setattr("seal.cli.hash_chunks", crash)
+    monkeypatch.setattr(sys, "argv", ["seal", "verify", str(sealed)])
+    with pytest.raises(SystemExit) as caught:
+        main()
+
+    captured = capsys.readouterr()
+    assert caught.value.code == 2
+    assert "internal error: RuntimeError" in captured.err
+    assert salt.hex() not in captured.out + captured.err
+
+
+def start(*args: object, **options: object) -> "subprocess.CompletedProcess[str]":
+    """Run the real entry point, to observe the exit code a script would see."""
+    command = [sys.executable, "-c", "from seal.cli import main; main()", *map(str, args)]
+    return subprocess.run(command, text=True, check=False, **options)  # type: ignore[call-overload, no-any-return]  # noqa: S603
+
+
+@pytest.mark.parametrize("encoding", ["ascii", "cp1252"])
+def test_a_filename_the_terminal_cannot_encode_is_escaped(tmp_path: Path, encoding: str) -> None:
+    path = tmp_path / "家.txt"
+    path.write_bytes(b"x")
+    assert run("file", path).exit_code == 0
+
+    environment = {**os.environ, "PYTHONIOENCODING": encoding}
+    result = start("verify", path, env=environment, capture_output=True)
+
+    assert result.returncode == 0
+    assert "filename \\u5bb6.txt" in result.stdout
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize(
+    ("content", "stream", "code"), [(b"hello world", "stdout", 2), (b"altered", "stderr", 1)]
+)
+def test_a_closed_pipe_never_changes_the_verdict(
+    sealed: Path, content: bytes, stream: str, code: int
+) -> None:
+    """An undelivered VALID is an error, never ALTERED; ALTERED stays ALTERED."""
+    sealed.write_bytes(content)
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        result = start(
+            "verify",
+            sealed,
+            **{"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, stream: writer},
+        )
+    finally:
+        os.close(writer)
+
+    assert result.returncode == code
+    assert "Traceback" not in (result.stderr or "")
