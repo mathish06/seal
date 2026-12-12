@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Command line interface. The core is pure, so all file access happens here.
+
+Exit codes: 0 for success, 1 when the file was altered, 2 for anything that prevents
+a verdict (unreadable file, invalid proof, wrong usage).
+"""
+
+import os
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated, NoReturn
+
+import typer
+
+from seal.core.codec import MAX_PROOF_SIZE, decode_proof, encode_proof
+from seal.core.digests import hash_chunks, new_salt
+from seal.core.errors import FileMismatchError, SealError
+from seal.core.proof import Proof
+from seal.core.sealing import seal_digests, verify_proof
+
+CHUNK_SIZE = 1024 * 1024
+PROOF_SUFFIX = ".seal.json"
+EXIT_ALTERED = 1
+EXIT_ERROR = 2
+LIMITS = (
+    "This proof guarantees neither the origin nor the date of the file: it is not signed "
+    "or anchored yet, so anyone could have created it at any time."
+)
+
+# Rich tracebacks can print local variables, and the salt is one of them.
+app = typer.Typer(add_completion=False, no_args_is_help=True, pretty_exceptions_enable=False)
+
+InputFile = Annotated[Path, typer.Argument(exists=True, dir_okay=False, show_default=False)]
+
+
+@app.command("file")
+def seal_file(
+    path: InputFile,
+    output: Annotated[
+        Path | None, typer.Option("--output", "-o", help="Default: PATH.seal.json")
+    ] = None,
+) -> None:
+    """Seal a file: write a proof that lets anyone check it has not changed."""
+    target = output or _default_proof_path(path)
+    if target.exists():
+        _fail(f"{_printable(target.name)} already exists, and replacing it would lose its salt")
+    salt = new_salt()
+    try:
+        digests = hash_chunks(salt, read_chunks(path))
+        proof = seal_digests(path.name, salt, digests, datetime.now(UTC).replace(microsecond=0))
+        _write_new_file(target, encode_proof(proof))
+    except OSError as error:
+        _fail(f"cannot seal the file: {error.strerror}")
+    except SealError as error:
+        _fail(f"cannot seal the file: {error}")
+    typer.echo(f"Sealed. Keep this proof with the file: {_printable(str(target))}")
+
+
+@app.command("verify")
+def verify_file(
+    path: InputFile,
+    proof_path: Annotated[
+        Path | None, typer.Argument(metavar="PROOF", help="Default: PATH.seal.json")
+    ] = None,
+) -> None:
+    """Check a file against its proof, offline."""
+    try:
+        proof = _read_proof(proof_path or _default_proof_path(path))
+        verify_proof(proof, hash_chunks(proof.subject.salt, read_chunks(path)))
+    except OSError as error:
+        _fail(f"cannot read the file or its proof: {error.strerror}")
+    except FileMismatchError as error:
+        _fail(f"ALTERED: {error}", EXIT_ALTERED)
+    except SealError as error:
+        _fail(f"INVALID PROOF: {error}")
+    typer.echo("VALID: the file matches this proof, byte for byte.")
+    typer.echo(LIMITS)
+    typer.echo(
+        f"Not authenticated: filename {_printable(proof.subject.filename)}, "
+        f"timestamp {proof.log.tree_head.timestamp.isoformat()}"
+    )
+
+
+def read_chunks(path: Path) -> Iterator[bytes]:
+    """Yield the content of a file without ever holding all of it in memory."""
+    with path.open("rb") as stream:
+        while chunk := stream.read(CHUNK_SIZE):
+            yield chunk
+
+
+def _default_proof_path(path: Path) -> Path:
+    return path.with_name(path.name + PROOF_SUFFIX)
+
+
+def _read_proof(path: Path) -> Proof:
+    # One byte over the limit is enough for decode_proof to refuse an oversized file.
+    with path.open("rb") as stream:
+        return decode_proof(stream.read(MAX_PROOF_SIZE + 1))
+
+
+def _write_new_file(path: Path, content: bytes) -> None:
+    """Create a private file, or leave nothing behind: half a proof is worse than none."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except OSError:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def _printable(text: str) -> str:
+    """Escape control characters: a proof is untrusted and could drive the terminal."""
+    return "".join(
+        char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
+        for char in text
+    )
+
+
+def _fail(message: str, code: int = EXIT_ERROR) -> NoReturn:
+    typer.echo(message, err=True)
+    raise typer.Exit(code)
