@@ -5,6 +5,7 @@ Exit codes: 0 for success, 1 when the file was altered, 2 for anything that prev
 a verdict (unreadable file, invalid proof, wrong usage, crash, closed output).
 """
 
+import contextlib
 import os
 import sys
 from collections.abc import Iterator
@@ -130,14 +131,17 @@ def _say(message: str, *, err: bool = False) -> None:
     program with code 1, and an intact file would be reported as altered.
     """
     stream = sys.stderr if err else sys.stdout
-    encoding = stream.encoding or "utf-8"
-    try:
-        typer.echo(message.encode(encoding, "backslashreplace").decode(encoding), err=err)
-    except OSError:
-        # Python flushes again on exit: give it somewhere to write.
-        os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
-        if not err:
-            raise typer.Exit(EXIT_ERROR) from None
+    delivered = False
+    if stream is not None:  # None when the descriptor was closed before Python started
+        encoding = stream.encoding or "utf-8"
+        try:
+            typer.echo(message.encode(encoding, "backslashreplace").decode(encoding), err=err)
+            delivered = True
+        except OSError:
+            # Python flushes again on exit: give it somewhere to write.
+            os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
+    if not delivered and not err:
+        _fail("cannot write to the standard output")
 
 
 def _fail(message: str, code: int = EXIT_ERROR) -> NoReturn:
@@ -151,5 +155,10 @@ def main() -> None:
         app()
     except Exception as error:
         # Only the type: the message of an unexpected error could contain anything.
-        _say(f"internal error: {type(error).__name__}", err=True)
+        with contextlib.suppress(Exception):
+            _say(f"internal error: {type(error).__name__}", err=True)
         sys.exit(EXIT_ERROR)
+
+
+if __name__ == "__main__":
+    main()

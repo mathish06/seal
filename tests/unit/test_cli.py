@@ -6,6 +6,7 @@ import os
 import stat
 import subprocess
 import sys
+from importlib.metadata import entry_points
 from pathlib import Path
 
 import pytest
@@ -252,7 +253,7 @@ def test_a_crash_is_not_reported_as_an_altered_file(
 
 def start(*args: object, **options: object) -> "subprocess.CompletedProcess[str]":
     """Run the real entry point, to observe the exit code a script would see."""
-    command = [sys.executable, "-c", "from seal.cli import main; main()", *map(str, args)]
+    command = [sys.executable, "-m", "seal.cli", *map(str, args)]
     return subprocess.run(command, text=True, check=False, **options)  # type: ignore[call-overload, no-any-return]  # noqa: S603
 
 
@@ -291,3 +292,42 @@ def test_a_closed_pipe_never_changes_the_verdict(
 
     assert result.returncode == code
     assert "Traceback" not in (result.stderr or "")
+
+
+@pytest.mark.parametrize("closed", [">&-", "2>&-", ">&- 2>&-"])
+@pytest.mark.parametrize(
+    ("content", "proof", "code"),
+    [(b"hello world", None, 0), (b"hello world", b"{}", 2), (b"altered", None, 1)],
+    ids=["valid", "invalid-proof", "altered"],
+)
+def test_closed_descriptors_never_change_the_verdict(
+    sealed: Path, content: bytes, proof: bytes | None, code: int, closed: str
+) -> None:
+    """A daemon can start seal without stdout or stderr: Python then sets them to None."""
+    sealed.write_bytes(content)
+    if proof is not None:
+        proof_of(sealed).write_bytes(proof)
+    command = [sys.executable, "-m", "seal.cli", "verify", str(sealed)]
+
+    result = subprocess.run(  # noqa: S603
+        ["/bin/sh", "-c", f'exec "$@" {closed}', "sh", *command], check=False, capture_output=True
+    )
+
+    undelivered = code == 0 and closed.startswith(">&-")
+    assert result.returncode == (2 if undelivered else code)
+
+
+def test_an_undelivered_success_is_explained(sealed: Path, tmp_path: Path) -> None:
+    with Path("/dev/full").open("w") as full:
+        result = start(
+            "file", sealed, "-o", tmp_path / "b.json", stdout=full, stderr=subprocess.PIPE
+        )
+
+    assert result.returncode == 2
+    assert "cannot write to the standard output" in result.stderr
+
+
+def test_the_installed_command_goes_through_main() -> None:
+    (command,) = entry_points(group="console_scripts", name="seal")
+
+    assert command.load() is main
