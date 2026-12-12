@@ -120,7 +120,10 @@ def _write_new_file(path: Path, content: bytes) -> None:
             os.fsync(stream.fileno())
         _publish(temporary, path)
     finally:
-        temporary.unlink(missing_ok=True)
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:  # must not hide the outcome: the proof may well be published
+            _say(f"warning: delete {temporary.name} yourself, it holds a salt", err=True)
 
 
 def _publish(temporary: Path, path: Path) -> None:

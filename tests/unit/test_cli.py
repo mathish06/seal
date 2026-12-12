@@ -234,6 +234,53 @@ def test_sealing_works_without_hard_links(
         assert run("verify", path).exit_code == 0
 
 
+def test_the_whole_proof_is_flushed_before_fsync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """fsync only saves what left Python's buffer: too early, it would sync an empty file."""
+    path = tmp_path / "a.txt"
+    path.write_bytes(b"x")
+    sizes = []
+    monkeypatch.setattr("seal.cli.os.fsync", lambda fd: sizes.append(os.fstat(fd).st_size))
+
+    assert run("file", path).exit_code == 0
+    assert sizes == [proof_of(path).stat().st_size]
+
+
+def test_without_hard_links_a_dangling_symlink_is_not_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "a.txt"
+    path.write_bytes(b"x")
+
+    def unsupported(*_: object) -> None:
+        proof_of(path).symlink_to(tmp_path / "elsewhere")
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr("seal.cli.os.link", unsupported)
+
+    assert run("file", path).exit_code == 2
+    assert proof_of(path).is_symlink()
+
+
+def test_a_failed_cleanup_is_a_warning_not_a_failed_seal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "a.txt"
+    path.write_bytes(b"x")
+
+    def locked(*_: object, **__: object) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("seal.cli.Path.unlink", locked)
+    result = run("file", path)
+
+    assert result.exit_code == 0
+    assert "Sealed" in result.output
+    assert "warning: delete .tmp-" in result.output
+    assert run("verify", path).exit_code == 0
+
+
 def test_a_proof_created_during_sealing_is_not_overwritten(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
