@@ -1,0 +1,74 @@
+[project]
+name = "seal"
+version = "0.1.0"
+description = "Prove that a file existed at a given date and has not changed since, without publishing it."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "blake3>=1.0.12",
+    "rfc8785>=0.1.4",
+    "typer>=0.29.3",
+]
+classifiers = [
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security :: Cryptography",
+    "Typing :: Typed",
+    # The name is provisional: PyPI rejects any upload carrying this classifier.
+    "Private :: Do Not Upload",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.10,<0.13"]
+build-backend = "uv_build"
+
+# Semgrep is deliberately absent: it pins dozens of packages, so it runs isolated through `uvx`.
+[dependency-groups]
+dev = [
+    "bandit>=1.9.4",
+    "hypothesis>=6.173.2",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F",  # pycodestyle, pyflakes
+    "I",            # import order
+    "B",            # likely bugs
+    "UP",           # modern syntax
+    "ANN",          # missing annotations
+    "S",            # security (bandit rules)
+    "T20",          # stray print, which could leak a salt
+    "C90",          # cyclomatic complexity
+    "PLR",          # function size and argument count
+    "RET", "SIM",   # early returns, simplifications
+    "PT",           # pytest style
+    "RUF",
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-statements = 40
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "S101",     # assert is how pytest checks results
+    "PLR2004",  # literal expected values are clearer in tests
+]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-config", "--strict-markers", "--import-mode=importlib"]
+xfail_strict = true
+filterwarnings = ["error"]

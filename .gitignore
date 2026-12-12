@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+keys/
+
+# Proofs hold the salt of the sealed file
+*.seal.json
+
+# Local settings
+.claude/settings.local.json

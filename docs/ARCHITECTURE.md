@@ -1,0 +1,179 @@
+# Seal — Architecture
+
+Source de vérité du projet. Toute modification de ce document se fait volontairement, jamais en passant.
+
+## 1. Vision et périmètre
+
+Seal scelle des fichiers : il prouve qu'un fichier précis existait au plus tard à une date donnée et qu'il n'a pas changé depuis, sans jamais publier le fichier.
+
+**Ce que Seal prouve**
+- Intégrité : le fichier est identique, octet pour octet, à celui scellé.
+- Antériorité : il existait au plus tard à la date de l'ancrage.
+- Intégrité du journal : l'opérateur n'a jamais réécrit ni retiré une entrée (preuves de cohérence).
+
+**Ce que Seal ne prouve pas**
+- Que le contenu est vrai ou original.
+- Qui est l'auteur du fichier (une signature de l'utilisateur sera une extension).
+- Que le fichier n'a pas été modifié avant le scellement.
+
+**Objectifs** : apprendre la crypto appliquée en la construisant ; un repo open source propre et documenté ; une démo réutilisable pour un projet legaltech.
+
+**Hors périmètre v1** : comptes utilisateurs, stockage des fichiers, intégration à un logiciel de cabinet, horodatage qualifié eIDAS.
+
+## 2. Modèle de menace
+
+Principe directeur : personne n'a besoin de faire confiance à l'opérateur de Seal. Toute preuve se vérifie hors ligne, avec du code open source et des données publiques.
+
+| Acteur | Ce qu'il peut tenter | Défense |
+| --- | --- | --- |
+| Déposant malveillant | Modifier un fichier après coup et prétendre qu'il est l'original | Double empreinte (SHA-256 + BLAKE3) |
+| Opérateur compromis | Réécrire, antidater ou supprimer une entrée du journal | Preuves de cohérence + ancrage Bitcoin hors de son contrôle |
+| Observateur public | Deviner un fichier à partir de son empreinte | Sel aléatoire de 32 octets par fichier ; seul le hash racine est ancré |
+| Attaquant cryptographique (y compris quantique) | Casser un hash ou une signature | Double hash, SLH-DSA, format versionné |
+| Disparition du service | Rendre les preuves invérifiables | Preuve autonome + vérificateur indépendant |
+
+**Hypothèses de confiance** : SHA-256 et BLAKE3 ne sont pas cassés simultanément ; la blockchain Bitcoin n'est pas réécrite au-delà de quelques blocs ; le client calcule les empreintes honnêtement.
+
+**Hors périmètre** : vérité du contenu, compromission de la machine du déposant, déni de service sur l'API.
+
+## 3. Architecture globale
+
+Trois zones :
+- **Client local** (navigateur ou CLI) : le fichier ne quitte jamais cette zone. Il calcule les empreintes salées et conserve la preuve `.seal.json`.
+- **Serveur Seal** : API → journal Merkle append-only (SQLite) → signer SLH-DSA qui signe les têtes de journal.
+- **Tiers indépendants** : OpenTimestamps (ancrage Bitcoin) et TSA RFC 3161 (date immédiate).
+
+Un **vérificateur autonome** prend le fichier, la preuve et les données publiques (blocs Bitcoin, jeton TSA) et rend VALIDE ou ALTÉRÉ, sans contacter le serveur Seal.
+
+**Flux de scellement**
+1. Le client génère un sel et calcule les deux empreintes.
+2. L'API ajoute la feuille au journal et renvoie la preuve d'inclusion.
+3. À chaque lot, le journal publie une tête signée SLH-DSA.
+4. Le hash racine de cette tête part vers OpenTimestamps et le TSA ; `seal upgrade` complète la preuve une fois le bloc Bitcoin miné.
+
+**Flux de vérification**
+1. Recalculer les empreintes avec le sel de la preuve.
+2. Remonter le chemin d'inclusion jusqu'au hash racine.
+3. Vérifier la signature de la tête de journal.
+4. Vérifier les ancrages : jeton TSA et chemin OpenTimestamps jusqu'au bloc Bitcoin.
+
+## 4. Choix cryptographiques
+
+Uniquement des primitives standard et auditées. Chaque choix est nommé dans la preuve pour pouvoir être remplacé.
+
+| Brique | Choix v1 | Pourquoi |
+| --- | --- | --- |
+| Empreinte du fichier | SHA-256 **et** BLAKE3 sur `sel ‖ fichier` | Deux familles indépendantes |
+| Sel | 32 octets aléatoires (`secrets.token_bytes`) par fichier | Empêche de deviner un fichier court |
+| Feuille du Merkle tree | `SHA-256(0x00 ‖ sha256 ‖ blake3)` | Séparation de domaine RFC 9162 (0x00 feuille, 0x01 nœud) |
+| Arbre et journal | Merkle tree append-only, RFC 9162 | Preuves d'inclusion et de cohérence en log₂(n) |
+| Signature des têtes | SLH-DSA-SHA2-128s (FIPS 205) | Post-quantique, ne repose que sur les fonctions de hachage |
+| Ancrage 1 | OpenTimestamps → Bitcoin | Public, gratuit, indépendant de l'opérateur |
+| Ancrage 2 | Horodatage RFC 3161 (FreeTSA en dev) | Date immédiate |
+| Encodage | JSON canonique RFC 8785 | Représentation en octets unique et stable |
+
+**Agilité cryptographique** : chaque élément de preuve porte son identifiant d'algorithme. Ajouter un algorithme ne casse aucune ancienne preuve ; en retirer un se fait en re-scellant.
+
+## 5. Format de preuve v1
+
+Fichier `.seal.json` autonome. Octets en hexadécimal (base64 pour les jetons d'ancrage), encodage JSON canonique.
+
+```json
+{
+  "format": "seal-proof",
+  "version": 1,
+  "subject": {
+    "filename": "piece-12.pdf",
+    "size": 248113,
+    "salt": "<32 octets hex>",
+    "digests": { "sha256": "<hex>", "blake3": "<hex>" }
+  },
+  "log": {
+    "log_id": "<empreinte de la clé publique du journal>",
+    "leaf_index": 1041,
+    "leaf_hash": "<hex>",
+    "inclusion_path": ["<hex>", "<hex>"],
+    "tree_head": {
+      "tree_size": 1056,
+      "root_hash": "<hex>",
+      "timestamp": "2026-12-12T09:30:00Z",
+      "signature": { "alg": "slh-dsa-sha2-128s", "value": "<hex>" }
+    }
+  },
+  "anchors": [
+    { "type": "opentimestamps", "status": "pending", "ots": "<base64>" },
+    { "type": "rfc3161", "tsa": "freetsa.org", "token": "<base64>" }
+  ]
+}
+```
+
+Règles :
+- `version` change à chaque modification incompatible ; un vérificateur refuse une version inconnue.
+- Le sel reste dans la preuve, jamais dans le journal public.
+- Ce qui est ancré, c'est le `root_hash` d'une tête de journal ; un ancrage couvre toutes ses entrées.
+- L'ancrage OpenTimestamps passe de `pending` à `confirmed` via `seal upgrade`.
+- Au jalon 1 (sans journal persistant ni signature), `log.tree_head.signature`, `log_id` et `anchors` sont absents ; le vérificateur les traite comme optionnels pour la version 1.
+
+## 6. Structure du repo et stack
+
+```
+seal/
+├── src/seal/
+│   ├── core/          # hashing, sel, Merkle tree, preuves, format — pur, sans I/O
+│   ├── log/           # journal append-only, têtes signées, persistance SQLite
+│   ├── signers/       # interface Signer + SLH-DSA (liboqs), Ed25519 pour les tests
+│   ├── anchors/       # interface Anchor + OpenTimestamps + RFC 3161
+│   ├── api/           # FastAPI : /seal, /proof/{id}, /tree-head, /consistency
+│   └── cli.py         # seal file | verify | upgrade | log-head
+├── verifier/          # vérificateur autonome, sans dépendance au package
+├── web/               # page statique : hash côté navigateur + vérification
+├── tests/
+│   ├── unit/
+│   ├── property/      # hypothesis
+│   └── vectors/       # vecteurs de test figés (JSON)
+├── docs/
+└── pyproject.toml
+```
+
+| Usage | Outil |
+| --- | --- |
+| Hashing | `hashlib` (SHA-256), `blake3` |
+| Signatures post-quantiques | `liboqs-python` (SLH-DSA) |
+| Ancrage Bitcoin | `opentimestamps-client` |
+| Horodatage RFC 3161 | `rfc3161ng` |
+| JSON canonique | `rfc8785` |
+| API | FastAPI + SQLite |
+| CLI | Typer |
+| Tests | pytest, hypothesis |
+| Qualité | ruff, mypy --strict |
+| Environnement | uv |
+
+`Signer` et `Anchor` sont des interfaces (`typing.Protocol`) : on ajoute ML-DSA ou un nouvel ancrage sans toucher au reste.
+
+## 7. Jalons
+
+Chaque jalon est livré et testé avant le suivant. Il est fini quand son critère passe en CI.
+
+1. **Core** : double empreinte + sel, Merkle tree maison, preuves d'inclusion, format v1, CLI `seal file` / `verify` locale.
+   Fini quand : `seal file` puis `verify` passent, les tests property tournent, les vecteurs de test sont figés.
+2. **Journal** : log append-only SQLite, têtes de journal, preuves de cohérence.
+   Fini quand : une réécriture simulée d'une ancienne entrée est détectée.
+3. **Signatures** : interface Signer, SLH-DSA sur chaque tête.
+   Fini quand : une tête altérée ou signée par une autre clé est rejetée.
+4. **Ancrages** : OpenTimestamps + RFC 3161, `seal upgrade`.
+   Fini quand : une preuve passe de `pending` à `confirmed` sur un vrai bloc Bitcoin.
+5. **API + vérificateur autonome**.
+   Fini quand : le vérificateur valide une preuve sans importer le package `seal`.
+6. **Page web de démo + README** : hash côté navigateur, GIF de démo, threat model publié.
+   Fini quand : la démo « un pixel modifié → ALTÉRÉ » tourne en ligne.
+
+**Conventions** : `main` toujours verte, une branche par jalon, Conventional Commits, CI GitHub Actions (ruff, mypy strict, pytest + hypothesis), une issue par tâche, un milestone GitHub par jalon. Repo public dès le jalon 1.
+
+## 8. Décisions ouvertes
+
+- [ ] Nom du projet (« Seal » provisoire, probablement déjà pris sur PyPI et GitHub : à vérifier).
+- [ ] Licence : Apache-2.0 ou AGPL-3.0.
+- [ ] Fréquence de publication des têtes de journal : par lot toutes les N minutes, ou à chaque dépôt.
+- [ ] Hash côté navigateur : SHA-256 via WebCrypto, BLAKE3 via WASM ; vérifier la taille du bundle.
+- [ ] Gestion de la clé SLH-DSA du journal : fichier chiffré en dev, rotation documentée dans le format.
+- [ ] Langage du vérificateur autonome : Python seul, ou un second en Go ou Rust.
