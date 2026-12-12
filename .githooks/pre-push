@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Partial stand-in for branch protection while the repository is private.
+# Enable once per clone: git config core.hooksPath .githooks
+#
+# Each pushed commit is exported to a clean directory and checked there, so uncommitted
+# or ignored files cannot hide a failure. bandit and semgrep only run in CI, and
+# `git push --no-verify` skips this hook: CI stays the reference.
+set -euo pipefail
+
+# Editors may start git without the user's shell profile, where uv is on PATH.
+export PATH="$HOME/.local/bin:$PATH"
+unset VIRTUAL_ENV UV_PROJECT_ENVIRONMENT
+
+run() {
+    echo "pre-push: $*" >&2
+    if ! "$@" >&2 </dev/null; then
+        echo "pre-push: '$*' failed, push aborted" >&2
+        exit 1
+    fi
+}
+
+# Git sends one line per ref: <local ref> <local sha> <remote ref> <remote sha>.
+commits=()
+while read -r _ local_sha _ _; do
+    # An all-zero hash means the remote ref is being deleted: nothing to check.
+    if [[ "$local_sha" =~ ^0+$ ]]; then continue; fi
+    commits+=("$(git rev-parse --verify "${local_sha}^{commit}")")
+done
+if [ "${#commits[@]}" -eq 0 ]; then exit 0; fi
+
+workdir="$(mktemp -d)"
+trap 'rm -rf -- "$workdir"' EXIT
+
+for commit in $(printf '%s\n' "${commits[@]}" | sort -u); do
+    echo "pre-push: checking commit ${commit:0:12}" >&2
+    mkdir "$workdir/$commit"
+    git archive "$commit" | tar -x -C "$workdir/$commit"
+    (
+        cd "$workdir/$commit"
+        run uv sync --locked --quiet
+        run uv run ruff check .
+        run uv run ruff format --check .
+        run uv run mypy --strict src
+        run uv run pytest --quiet
+    )
+done
