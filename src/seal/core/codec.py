@@ -122,6 +122,7 @@ def _parse_json(raw: bytes) -> object:
         document: object = json.loads(
             raw.decode("utf-8"),
             object_pairs_hook=_object_without_duplicates,
+            parse_int=_parse_integer,
             parse_constant=_reject_constant,
         )
     except (ValueError, RecursionError):
@@ -135,6 +136,13 @@ def _object_without_duplicates(pairs: list[tuple[str, object]]) -> _Object:
     if len(result) != len(pairs):
         raise InvalidProofError("the proof contains a duplicate key")
     return result
+
+
+def _parse_integer(literal: str) -> int:
+    # No field can be negative, and "-0" would be a second spelling of zero.
+    if literal.startswith("-"):
+        raise InvalidProofError("the proof contains a negative integer")
+    return int(literal)
 
 
 def _reject_constant(_: str) -> object:

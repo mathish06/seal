@@ -143,6 +143,14 @@ def test_verification_rejects_a_path_of_the_wrong_length(index: int) -> None:
             verify_inclusion(leaves[index], index, 7, wrong, root)
 
 
+def test_a_longer_path_is_rejected_even_when_the_root_matches_it() -> None:
+    """The tree size fixes the path length, whatever root the attacker computed."""
+    leaf, extra = make_leaves(2)
+
+    with pytest.raises(InvalidProofError, match="too long"):
+        verify_inclusion(leaf, 0, 1, (extra,), node_hash(extra, leaf))
+
+
 def test_verification_rejects_hashes_that_are_not_32_bytes() -> None:
     """Otherwise bytes could slide between the two children of a node."""
     left, right = make_leaves(2)

@@ -150,7 +150,7 @@ def test_hex_must_be_64_lowercase_digits(
 
 @pytest.mark.parametrize(("path", "name"), INTEGER_FIELDS)
 @pytest.mark.parametrize(
-    "literal", ["1.0", "1e0", "-1", "true", '"1"', "9007199254740992", "9" * 5000]
+    "literal", ["1.0", "1e0", "-0", "-1", "true", '"1"', "9007199254740992", "9" * 5000]
 )
 def test_integers_are_plain_and_bounded(
     document: Document, path: tuple[str, ...], name: str, literal: str

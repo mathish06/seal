@@ -568,6 +568,16 @@
         "5f083f0a1a33ca076a95279832580db3e0ef4584bdff1f54c8a360f50de3031e"
       ],
       "root_hash": "d37ee418976dd95753c1c73862b9398fa2a2cf9b4ff0fdfe8b30cd95209614b7"
+    },
+    {
+      "reason": "path too long, with a root that matches it",
+      "leaf_index": 0,
+      "tree_size": 1,
+      "leaf_hash": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+      "inclusion_path": [
+        "96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7"
+      ],
+      "root_hash": "e55b0804febdeee44ad3c48fb68c98fffdf93dca4866faefb5245e669ed16113"
     }
   ]
 }
