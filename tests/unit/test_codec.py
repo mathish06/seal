@@ -199,6 +199,12 @@ def test_unknown_version_is_refused_before_anything_else(version: int) -> None:
         decode_proof(dump({"format": "seal-proof", "version": version, "brand_new": {}}))
 
 
+def test_a_later_version_may_use_negative_integers() -> None:
+    """The rules of version 1 must not turn "unsupported" into "invalid"."""
+    with pytest.raises(UnsupportedVersionError):
+        decode_proof(b'{"format": "seal-proof", "version": 2, "offset": -5}')
+
+
 def test_other_formats_are_refused(document: Document) -> None:
     document["format"] = "other-proof"
 

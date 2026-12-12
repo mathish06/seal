@@ -139,9 +139,10 @@ def _object_without_duplicates(pairs: list[tuple[str, object]]) -> _Object:
 
 
 def _parse_integer(literal: str) -> int:
-    # No field can be negative, and "-0" would be a second spelling of zero.
-    if literal.startswith("-"):
-        raise InvalidProofError("the proof contains a negative integer")
+    # A second spelling of zero, which some parsers read as a float. This runs before the
+    # version check, so it must not enforce any rule that is specific to version 1.
+    if literal == "-0":
+        raise InvalidProofError("the proof contains a negative zero")
     return int(literal)
 
 
