@@ -34,7 +34,7 @@ Le nom « Seal » est provisoire.
 - Messages d'erreur vers l'extérieur génériques ; aucune trace de pile renvoyée par l'API.
 - Dépendances : pas de paquet pour ce qui tient en moins de 20 lignes de bibliothèque standard ; toute nouvelle dépendance est demandée avant d'être ajoutée.
 - Lisibilité auditable : 300 lignes utiles max par fichier, 40 par fonction, 3 niveaux d'imbrication max (retours anticipés).
-- Tests négatifs obligatoires : pour chaque champ de la preuve, inverser un bit doit faire échouer `verify`.
+- Tests négatifs obligatoires : pour chaque champ de la preuve, inverser un bit doit faire échouer `verify`. Exceptions, fixées par un test et signalées par la CLI comme non authentifiées : `filename` (indicatif) et `timestamp` (couvert par la signature à partir du jalon 3).
 - La CI exécute aussi `bandit -r src` et `semgrep --config p/python` ; un échec bloque le merge (règle à respecter à la main tant que `main` n'est pas protégée, voir « Publication et licences »).
 - Avant de déclarer une tâche finie, lancer le sous-agent `security-auditor` sur le diff et corriger ce qu'il rejette.
 
@@ -86,7 +86,7 @@ Dépendances entre modules : `core` ← `log` ← `api`/`cli` ; `signers` et `an
    - un seul octet modifié (fichier, sel, chemin, racine) fait échouer la vérification ;
    - la racine d'un arbre ne dépend que des feuilles et de leur ordre ;
    - preuve d'inclusion valide pour toute feuille, pour toute taille d'arbre de 1 à 1000 (hypothesis) ;
-   - preuve de cohérence valide entre deux tailles quelconques m ≤ n.
+   - (jalon 2, avec le journal) preuve de cohérence valide entre deux tailles quelconques m ≤ n.
 4. **Vecteurs de test figés** dans `tests/vectors/*.json` (entrées → sorties attendues), pour que d'autres implémentations puissent se valider.
 5. **Demander avant** d'ajouter une dépendance, de changer le format de preuve ou de s'écarter de `docs/ARCHITECTURE.md`.
 6. Expliquer brièvement les choix crypto dans le code (pourquoi, pas quoi) : c'est un projet d'apprentissage.

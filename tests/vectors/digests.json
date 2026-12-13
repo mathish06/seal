@@ -1,0 +1,85 @@
+{
+  "description": "Content is content_pattern repeated. sha256 and blake3 cover salt || content; leaf_hash is SHA-256(0x00 || sha256 || blake3).",
+  "cases": [
+    {
+      "name": "empty",
+      "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "content_pattern": "",
+      "repeat": 0,
+      "size": 0,
+      "sha256": "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd",
+      "blake3": "e528e95798037df410543d9f31e396ecdd458d71b157d6014398bae32fb56c65",
+      "leaf_hash": "da4ecf5c1e7200d370aed0ab3b14b5db8b86e57c7ea344def117242781a71fce"
+    },
+    {
+      "name": "empty, zero salt",
+      "salt": "0000000000000000000000000000000000000000000000000000000000000000",
+      "content_pattern": "",
+      "repeat": 0,
+      "size": 0,
+      "sha256": "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925",
+      "blake3": "2ada83c1819a5372dae1238fc1ded123c8104fdaa15862aaee69428a1820fcda",
+      "leaf_hash": "4a64c77d007a0469f4c9d440bdd9c98d1b613f5f9e7451e61e7555804cc519d6"
+    },
+    {
+      "name": "one byte",
+      "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "content_pattern": "00",
+      "repeat": 1,
+      "size": 1,
+      "sha256": "1b170dcb8d81735abf2c1e096158e067f3fc8dd8d5821f65cc0caea2c6fc7e68",
+      "blake3": "7b8950113e934862a549c8ea94286378b97c252a2ee03c1bbddd5dc7227ccfd1",
+      "leaf_hash": "c60185865a2fd613cab5ab76185a01ad939feb601349084aca7d33a0b1c45978"
+    },
+    {
+      "name": "hello world",
+      "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "content_pattern": "68656c6c6f20776f726c64",
+      "repeat": 1,
+      "size": 11,
+      "sha256": "a909435c0e055351ffb781d9f84d265c5ee1c63ec8d37e88e6aaebfd76c8eedb",
+      "blake3": "03897457fc3f346aabfe31064d1189cdadc7ac0cfe7df7a9da508672c1b9ed79",
+      "leaf_hash": "f9e88a095046f7f142b43a2b0ec0e3dfc3e2503c1d34be7b5767f11eb4ad9c43"
+    },
+    {
+      "name": "hello world, zero salt",
+      "salt": "0000000000000000000000000000000000000000000000000000000000000000",
+      "content_pattern": "68656c6c6f20776f726c64",
+      "repeat": 1,
+      "size": 11,
+      "sha256": "840711f15d50abeea70c29dd719fe34e21a446a641742915d08c4c525291e1de",
+      "blake3": "5893533331c12372bc7bc76e80c32cc025acd5c586a0c8285160693394908247",
+      "leaf_hash": "96fcd1410fc4ed1ad70e5e78a2afccf69093b4d3f345aa460a0d12ceddc27aaf"
+    },
+    {
+      "name": "one byte under 1 MiB",
+      "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "content_pattern": "a5",
+      "repeat": 1048575,
+      "size": 1048575,
+      "sha256": "a1a542fc7a39eef4c1c43f945969a162556a2b12ee350e628f286c482d39c804",
+      "blake3": "e07ba5d8bfdc8861813bf8cd4d4bbef2c20f4c17dbf5c5380dd3ad185e9bda76",
+      "leaf_hash": "cd2a07a36c5005eead7f903489448226b59bbf93f9071f63576eb4ed227ca79b"
+    },
+    {
+      "name": "exactly 1 MiB",
+      "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "content_pattern": "a5",
+      "repeat": 1048576,
+      "size": 1048576,
+      "sha256": "f2771eaa492140df67337174429c796f1010ec8b4700448fcbc31b156c0f4fba",
+      "blake3": "04040ea0e8cf167e047b22ef27d85aca5d197b395d12f9d0e85b1294fb328b1d",
+      "leaf_hash": "ca86a250641733dac777e6f9c836ad55fddf70e1e4480b883247dfdf08d579cc"
+    },
+    {
+      "name": "one byte over 1 MiB",
+      "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "content_pattern": "a5",
+      "repeat": 1048577,
+      "size": 1048577,
+      "sha256": "7b990fb045d933d9687046767a1d1314204fae341fe300da9c7a85d32df3ac23",
+      "blake3": "07997a4ab99901c4fdfda2676798a9c122388785284aa870b8b5b04165fad54a",
+      "leaf_hash": "56c233d9d24506923b16f831a8dbd2c4051fa9287c887cae60e5ada66a91e84a"
+    }
+  ]
+}
