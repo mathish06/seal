@@ -1,38 +1,47 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Command line interface. The core is pure, so all file access happens here.
 
-Exit codes: 0 for success, 1 when the file was altered, 2 for anything that prevents
-a verdict (unreadable file, invalid proof, wrong usage, crash, closed output).
+Exit codes: 0 for success, 1 for a negative verdict (the file was altered, the log was
+rewritten), 2 for anything that prevents a verdict (unreadable file, invalid proof,
+wrong usage, crash, closed output).
 """
 
 import contextlib
 import os
+import sqlite3
 import sys
 import tempfile
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated
 
 import typer
 
+from seal.console import EXIT_ERROR, EXIT_FAILED, fail, format_time, printable, say
 from seal.core.codec import MAX_PROOF_SIZE, decode_proof, encode_proof
 from seal.core.digests import hash_chunks, new_salt
-from seal.core.errors import FileMismatchError, SealError
-from seal.core.proof import Proof
-from seal.core.sealing import seal_digests, verify_proof
+from seal.core.errors import FileMismatchError, InvalidProofError, SealError
+from seal.core.merkle import leaf_hash
+from seal.core.proof import LogEntry, Proof, TreeHead
+from seal.core.sealing import build_proof, verify_proof
+from seal.log.errors import LogError
+from seal.log_commands import LogPath, default_log_path, log_app, open_log
 
 CHUNK_SIZE = 1024 * 1024
 PROOF_SUFFIX = ".seal.json"
-EXIT_ALTERED = 1
-EXIT_ERROR = 2
 LIMITS = (
     "This proof guarantees neither the origin nor the date of the file: it is not signed "
     "or anchored yet, so anyone could have created it at any time."
 )
+LOCAL_TRUST = (
+    "Your log is trusted by you alone: to anyone else, this still proves neither the "
+    "origin nor the date of the file, until tree heads are signed and anchored."
+)
 
 # Rich tracebacks can print local variables, and the salt is one of them.
 app = typer.Typer(add_completion=False, no_args_is_help=True, pretty_exceptions_enable=False)
+app.add_typer(log_app, name="log")
 
 InputFile = Annotated[Path, typer.Argument(exists=True, dir_okay=False, show_default=False)]
 
@@ -43,23 +52,25 @@ def seal_file(
     output: Annotated[
         Path | None, typer.Option("--output", "-o", help="Default: PATH.seal.json")
     ] = None,
+    log_path: LogPath = None,
 ) -> None:
-    """Seal a file: write a proof that lets anyone check it has not changed."""
+    """Seal a file: add it to the log and write a proof that it has not changed."""
     target = output or _default_proof_path(path)
     try:
         if target.exists():  # spares a long hash, but only _write_new_file is free of races
             raise FileExistsError
         salt = new_salt()
         digests = hash_chunks(salt, read_chunks(path))
-        proof = seal_digests(path.name, salt, digests, datetime.now(UTC).replace(microsecond=0))
-        _write_new_file(target, encode_proof(proof))
+        entry = _append(log_path, leaf_hash(digests.leaf_data()))
+        _write_new_file(target, encode_proof(build_proof(path.name, salt, digests, entry)))
     except FileExistsError:
-        _fail(f"{_printable(target.name)} already exists, and replacing it would lose its salt")
+        fail(f"{printable(target.name)} already exists, and replacing it would lose its salt")
     except OSError as error:
-        _fail(f"cannot seal the file: {error.strerror}")
+        fail(f"cannot seal the file: {error.strerror}")
     except SealError as error:
-        _fail(f"cannot seal the file: {error}")
-    _say(f"Sealed. Keep this proof with the file: {_printable(str(target))}")
+        fail(f"cannot seal the file: {error}")
+    say(f"Sealed as entry {entry.leaf_index} of the log. Keep this proof with the file:")
+    say(printable(str(target)))
 
 
 @app.command("verify")
@@ -68,23 +79,72 @@ def verify_file(
     proof_path: Annotated[
         Path | None, typer.Argument(metavar="PROOF", help="Default: PATH.seal.json")
     ] = None,
+    log_path: Annotated[
+        Path | None,
+        typer.Option(
+            "--log",
+            show_default=False,
+            help="Check the tree head against this log. Needed once the log has 2 entries.",
+        ),
+    ] = None,
 ) -> None:
     """Check a file against its proof, offline."""
     try:
         proof = _read_proof(proof_path or _default_proof_path(path))
-        verify_proof(proof, hash_chunks(proof.subject.salt, read_chunks(path)))
+        trusted = None if log_path is None else _trusted_head(log_path, proof)
+        verify_proof(proof, hash_chunks(proof.subject.salt, read_chunks(path)), trusted)
     except OSError as error:
-        _fail(f"cannot read the file or its proof: {error.strerror}")
+        fail(f"cannot read the file or its proof: {error.strerror}")
     except FileMismatchError as error:
-        _fail(f"ALTERED: {error}", EXIT_ALTERED)
+        fail(f"ALTERED: {error}", EXIT_FAILED)
+    except InvalidProofError as error:
+        fail(f"INVALID PROOF: {error}{_hint(log_path, error)}")
     except SealError as error:
-        _fail(f"INVALID PROOF: {error}")
-    _say("VALID: the file matches this proof, byte for byte.")
-    _say(LIMITS)
-    _say(
-        f"Not authenticated: filename {_printable(proof.subject.filename)}, "
-        f"timestamp {proof.log.tree_head.timestamp.isoformat()}"
+        fail(f"INVALID PROOF: {error}")
+    say("VALID: the file matches this proof, byte for byte.")
+    head = proof.log.tree_head
+    if trusted is None:
+        say(LIMITS)
+        say(
+            f"Not authenticated: filename {printable(proof.subject.filename)}, "
+            f"timestamp {format_time(head.timestamp)}"
+        )
+        return
+    say(
+        f"Entry {proof.log.leaf_index} of the {head.tree_size} entries recorded in your log "
+        f"on {format_time(head.timestamp)}."
     )
+    say(LOCAL_TRUST)
+    say(f"Not authenticated: filename {printable(proof.subject.filename)}")
+
+
+def _append(log_path: Path | None, leaf: bytes) -> LogEntry:
+    sealed_at = datetime.now(UTC).replace(microsecond=0)
+    with open_log(log_path, create=True) as log:
+        try:
+            return log.append(leaf, sealed_at)
+        except (LogError, sqlite3.Error):
+            fail("cannot add the file to the log")
+
+
+def _trusted_head(log_path: Path, proof: Proof) -> TreeHead:
+    """Read, from a log the user trusts, the tree head the proof claims to belong to."""
+    with open_log(log_path, create=False) as log:
+        try:
+            head = log.head(proof.log.tree_head.tree_size)
+        except (LogError, sqlite3.Error):
+            fail("cannot read the log")
+    if head is None:
+        raise InvalidProofError("this proof does not come from this log")
+    return head
+
+
+def _hint(log_path: Path | None, error: InvalidProofError) -> str:
+    """Point to --log when the proof is fine but needs a trusted tree head."""
+    if log_path is None and "trusted tree head" in str(error):
+        default = printable(str(default_log_path()))
+        return f". Verify it with --log, for instance --log {default}"
+    return ""
 
 
 def read_chunks(path: Path) -> Iterator[bytes]:
@@ -123,7 +183,7 @@ def _write_new_file(path: Path, content: bytes) -> None:
         try:
             temporary.unlink(missing_ok=True)
         except OSError:  # must not hide the outcome: the proof may well be published
-            _say(f"warning: delete {temporary.name} yourself, it holds a salt", err=True)
+            say(f"warning: delete {temporary.name} yourself, it holds a salt", err=True)
 
 
 def _publish(temporary: Path, path: Path) -> None:
@@ -142,39 +202,6 @@ def _publish(temporary: Path, path: Path) -> None:
         os.replace(temporary, path)
 
 
-def _printable(text: str) -> str:
-    """Escape control characters: a proof is untrusted and could drive the terminal."""
-    return "".join(
-        char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
-        for char in text
-    )
-
-
-def _say(message: str, *, err: bool = False) -> None:
-    """Print a message without letting the output stream change the exit code.
-
-    Left alone, a character the terminal cannot encode or a closed pipe would end the
-    program with code 1, and an intact file would be reported as altered.
-    """
-    stream = sys.stderr if err else sys.stdout
-    delivered = False
-    if stream is not None:  # None when the descriptor was closed before Python started
-        encoding = stream.encoding or "utf-8"
-        try:
-            typer.echo(message.encode(encoding, "backslashreplace").decode(encoding), err=err)
-            delivered = True
-        except OSError:
-            # Python flushes again on exit: give it somewhere to write.
-            os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
-    if not delivered and not err:
-        _fail("cannot write to the standard output")
-
-
-def _fail(message: str, code: int = EXIT_ERROR) -> NoReturn:
-    _say(message, err=True)
-    raise typer.Exit(code)
-
-
 def main() -> None:
     """Entry point: turn a crash into code 2, because Python would exit with 1."""
     try:
@@ -182,7 +209,7 @@ def main() -> None:
     except Exception as error:
         # Only the type: the message of an unexpected error could contain anything.
         with contextlib.suppress(Exception):
-            _say(f"internal error: {type(error).__name__}", err=True)
+            say(f"internal error: {type(error).__name__}", err=True)
         sys.exit(EXIT_ERROR)
 
 

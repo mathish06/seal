@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Shared fixtures: one valid proof, as a Proof and as the JSON document it maps to."""
+"""Shared fixtures: a private log per test, and one valid proof as a Proof and as JSON."""
 
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -12,6 +13,19 @@ from seal.core.proof import LogEntry, Proof, Subject, TreeHead
 
 SALT = bytes(range(32))
 CONTENT = b"hello world"
+
+
+@pytest.fixture(autouse=True)
+def private_log(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Every test gets its own log: none ever touches the log of the person running them.
+
+    It lives outside tmp_path, which some tests expect to hold only what they wrote.
+    """
+    home = tmp_path_factory.mktemp("seal-home")
+    path = home / "log" / "log.db"
+    monkeypatch.setenv("SEAL_LOG", str(path))
+    monkeypatch.setenv("XDG_DATA_HOME", str(home / "xdg"))
+    return path
 
 
 @pytest.fixture

@@ -203,7 +203,9 @@ def test_a_kill_during_the_write_leaves_no_partial_proof(tmp_path: Path) -> None
     assert result.returncode == -signal.SIGKILL
     assert not proof_of(path).exists()
     assert run("file", path).exit_code == 0
-    assert run("verify", path).exit_code == 0
+    # The killed run had already added its entry to the log: harmless, but the log now has
+    # two entries, so the new proof is checked against it.
+    assert run("verify", path, "--log", os.environ["SEAL_LOG"]).exit_code == 0
     # The leftover is next to the proof, since a rename is only atomic within a file system.
     # It holds a salt, so its name must match the *.seal.json rule of .gitignore.
     (leftover,) = set(tmp_path.iterdir()) - {path, proof_of(path)}
