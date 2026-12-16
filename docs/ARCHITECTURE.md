@@ -112,7 +112,7 @@ Règles :
 - Le sel reste dans la preuve, jamais dans le journal public.
 - Ce qui est ancré, c'est le `root_hash` d'une tête de journal ; un ancrage couvre toutes ses entrées.
 - L'ancrage OpenTimestamps passe de `pending` à `confirmed` via `seal upgrade`.
-- Au jalon 1 (sans journal persistant ni signature), `log.tree_head.signature`, `log_id` et `anchors` sont absents ; le vérificateur les traite comme optionnels pour la version 1.
+- Tant que la signature (jalon 3) et les ancrages (jalon 4) ne sont pas vérifiables, une preuve qui contient `signature`, `log_id` ou `anchors` est **refusée** : un champ qu'on ne sait pas vérifier n'est jamais ignoré.
 
 Valeurs acceptées en version 1 (toute autre valeur rend la preuve invalide) :
 - **Nom de fichier** : 1 à 255 caractères (points de code Unicode), en Unicode valide (sans surrogate isolé), sans `/`, `\` ni caractère nul, différent de `.` et `..`. C'est un nom, jamais un chemin.
@@ -132,7 +132,9 @@ seal/
 │   ├── signers/       # interface Signer + SLH-DSA (liboqs), Ed25519 pour les tests
 │   ├── anchors/       # interface Anchor + OpenTimestamps + RFC 3161
 │   ├── api/           # FastAPI : /seal, /proof/{id}, /tree-head, /consistency
-│   └── cli.py         # seal file | verify | upgrade | log-head
+│   ├── console.py     # sorties terminal partagées (échappement, codes de sortie)
+│   ├── log_commands.py # seal log head | seal log check
+│   └── cli.py         # seal file | verify | upgrade
 ├── verifier/          # vérificateur autonome, sans dépendance au package
 ├── web/               # page statique : hash côté navigateur + vérification
 ├── tests/
@@ -170,6 +172,13 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
    Fini quand : `seal file` puis `verify` passent, les tests property tournent, les vecteurs de test sont figés.
 2. **Journal** : log append-only SQLite, têtes de journal, preuves de cohérence.
    Fini quand : une réécriture simulée d'une ancienne entrée est détectée.
+
+   Décisions prises pour ce jalon :
+   - **Journal local** : un fichier SQLite par utilisateur (`--log`, sinon `$SEAL_LOG`, sinon `$XDG_DATA_HOME/seal/log.db`). Le serveur arrive au jalon 5.
+   - **Une tête de journal à chaque ajout**, écrite dans la même transaction SQLite que la feuille : après un plantage, les deux existent ou aucune. Le regroupement par lot reste une question ouverte pour le serveur.
+   - **`tree_size` > 1 seulement contre une tête de confiance** : `seal verify` n'accepte une preuve issue d'un journal de plus d'une entrée qu'avec `--log`, en exigeant que la tête de la preuve (taille, racine, horodatage) soit exactement celle stockée dans ce journal. Sans `--log`, seule la preuve d'un arbre à une feuille est acceptée.
+   - **Détection d'une réécriture** : `seal log head` affiche la dernière tête, à conserver hors du journal ; `seal log check TAILLE RACINE` prouve, par une preuve de cohérence (RFC 9162 §2.1.4), que le journal n'a fait que grandir depuis. Les triggers SQLite refusent `UPDATE`, `DELETE` et les trous, mais ils n'arrêtent pas le propriétaire du fichier : seule une tête conservée ailleurs le peut.
+   - **Coût** : la racine est recalculée à partir de toutes les feuilles à chaque ajout (linéaire). Suffisant pour un journal local ; le serveur mettra les sous-arbres en cache.
 3. **Signatures** : interface Signer, SLH-DSA sur chaque tête.
    Fini quand : une tête altérée ou signée par une autre clé est rejetée.
 
@@ -195,7 +204,7 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
 ## 8. Décisions ouvertes
 
 - [ ] Nom du projet (« Seal » provisoire, probablement déjà pris sur PyPI et GitHub : à vérifier).
-- [ ] Fréquence de publication des têtes de journal : par lot toutes les N minutes, ou à chaque dépôt.
+- [ ] Fréquence de publication des têtes de journal sur le serveur (jalon 5) : par lot toutes les N minutes, ou à chaque dépôt comme le journal local.
 - [ ] Hash côté navigateur : SHA-256 via WebCrypto, BLAKE3 via WASM ; vérifier la taille du bundle.
 - [ ] Gestion de la clé SLH-DSA du journal : fichier chiffré en dev, rotation documentée dans le format.
 - [ ] Langage du vérificateur autonome : Python seul, ou un second en Go ou Rust.
