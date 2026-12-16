@@ -98,7 +98,7 @@ CONSISTENT: the log of 5 entries only grew since the tree head of 2 entries you 
 Log: /home/you/.local/share/seal/log.db
 ```
 
-`seal log check SIZE ROOT` builds a consistency proof from the kept tree head to the latest one and verifies it (RFC 9162 section 2.1.4). If any of the first SIZE entries was changed, removed or reordered, or if the log was replaced, the old root cannot be rebuilt and the command exits with 1. It also recomputes every stored tree head from the leaves in one pass, checks that their times never go backwards, and that no leaf is missing or extra.
+`seal log head` audits the whole log before showing its latest head, so that you never keep a head the log does not back. `seal log check SIZE ROOT` builds a consistency proof from the kept tree head to the latest one and verifies it (RFC 9162 section 2.1.4). If any of the first SIZE entries was changed, removed or reordered, or if the log was replaced, the old root cannot be rebuilt and the command exits with 1. It also recomputes every stored tree head from the leaves in one pass, checks that their times never go backwards, and that no leaf is missing or extra.
 
 `seal verify --log` does not trust a stored tree head as such: it first audits the whole log the same way (every head recomputed, sizes 1 to n all present, times in order, no leaf missing or extra) and exits with 1 if the log contradicts itself. A log rewritten as a whole, heads included, agrees with itself: only `seal log check` against a head kept elsewhere catches it, and `verify` says so.
 

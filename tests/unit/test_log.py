@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The SQLite log: append-only, atomic, and able to prove it never rewrote its past."""
 
+import os
 import sqlite3
 import subprocess
 import sys
@@ -21,7 +22,7 @@ from seal.core.merkle import (
 from seal.log import store as store_module
 from seal.log.errors import InconsistentLogError, LogError
 from seal.log.log import Log
-from seal.log.store import LogStore, file_uri
+from seal.log.store import _SCHEMA, LogStore, file_uri
 
 NOW = datetime(2026, 12, 16, 9, 30, tzinfo=UTC)
 
@@ -598,7 +599,12 @@ def test_a_log_from_an_unknown_version_is_refused(path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("column", "value"),
-    [("timestamp", "yesterday"), ("timestamp", "2026-02-30T00:00:00Z"), ("timestamp", 7)],
+    [
+        ("timestamp", "yesterday"),
+        ("timestamp", "2026-02-30T00:00:00Z"),
+        ("timestamp", 7),
+        ("tree_size", 2**63 - 1),
+    ],
 )
 def test_a_head_row_seal_never_writes_is_tampering(
     path: Path, tamper: Callable[..., None], column: str, value: object
@@ -616,8 +622,8 @@ def test_a_trigger_hidden_under_a_statistics_name_is_tampering(path: Path) -> No
     with raw(path) as db:
         db.execute("PRAGMA writable_schema = ON")
         db.execute(
-            "INSERT INTO sqlite_master VALUES ('trigger', 'sqlite_stat_x', 'tree_heads', 0, "
-            "'CREATE TRIGGER sqlite_stat_x BEFORE INSERT ON tree_heads "
+            "INSERT INTO sqlite_master VALUES ('trigger', 'sqlite_stat1', 'tree_heads', 0, "
+            "'CREATE TRIGGER sqlite_stat1 BEFORE INSERT ON tree_heads "
             "BEGIN SELECT RAISE(IGNORE); END')"
         )
     db.close()
@@ -679,8 +685,8 @@ def test_audits_see_one_state_while_another_process_appends(path: Path) -> None:
 @pytest.mark.parametrize(
     ("name", "message"),
     [
-        ("SQLITE_READONLY_ROLLBACK", "open it once as its owner"),
-        ("SQLITE_READONLY_RECOVERY", "open it once as its owner"),
+        ("SQLITE_READONLY_ROLLBACK", "can write the log and its folder"),
+        ("SQLITE_READONLY_RECOVERY", "can write the log and its folder"),
         ("SQLITE_READONLY_DIRECTORY", "permissions"),
         ("SQLITE_BUSY", "busy"),
         ("SQLITE_NOTADB", "not a seal log"),
@@ -714,3 +720,69 @@ def test_the_log_directory_is_private(path: Path) -> None:
     filled(path, 0).close()
 
     assert path.parent.stat().st_mode & 0o777 == 0o700
+
+
+LOOSE_LEAVES = "CREATE TABLE leaves (leaf_index INTEGER PRIMARY KEY, leaf_hash ANY) STRICT"
+
+
+def plant_leaf(path: Path, value: object) -> None:
+    """Loosen the leaves table, store a value seal never writes, then restore the schema."""
+    with raw(path) as db:
+        (original,) = db.execute("SELECT sql FROM sqlite_master WHERE name = 'leaves'").fetchone()
+        db.execute("PRAGMA writable_schema = ON")
+        db.execute("UPDATE sqlite_master SET sql = ? WHERE name = 'leaves'", (LOOSE_LEAVES,))
+    db.close()
+    with raw(path) as db:
+        db.execute("DROP TRIGGER leaves_are_final_update")
+        db.execute("UPDATE leaves SET leaf_hash = ? WHERE leaf_index = 1", (value,))
+        db.execute("PRAGMA writable_schema = ON")
+        db.execute("UPDATE sqlite_master SET sql = ? WHERE name = 'leaves'", (original,))
+    db.close()
+    with raw(path) as db:
+        db.executescript(_SCHEMA)
+    db.close()
+
+
+@pytest.mark.parametrize("value", ["text", 3_000_000_000, 32], ids=["text", "huge int", "int"])
+def test_a_leaf_seal_never_writes_is_tampering(path: Path, value: object) -> None:
+    filled(path, 3).close()
+    plant_leaf(path, value)
+
+    with Log.open(path, create=False) as log:
+        with pytest.raises(InconsistentLogError, match="leaf"):
+            log.trusted_head(2)
+        with pytest.raises(InconsistentLogError, match="leaf"):
+            log.check(0, merkle_root([]))
+    with Log.open(path, create=True) as log, pytest.raises(InconsistentLogError):
+        log.append(leaves(1, start=9)[0], NOW)
+
+
+def test_an_append_refuses_a_log_with_a_gap(path: Path, tamper: Callable[..., None]) -> None:
+    filled(path, 2).close()
+    tamper(path, ("INSERT INTO leaves VALUES (?, zeroblob(32))", (2**63 - 1,)))
+
+    with Log.open(path, create=True) as log, pytest.raises(InconsistentLogError, match="removed"):
+        log.append(leaves(1, start=9)[0], NOW)
+
+
+def test_the_audited_head_refuses_a_log_that_contradicts_itself(
+    path: Path, tamper: Callable[..., None]
+) -> None:
+    filled(path, 4).close()
+    tamper(path, ("UPDATE leaves SET leaf_hash = zeroblob(32) WHERE leaf_index = 3", ()))
+
+    with Log.open(path, create=False) as log, pytest.raises(InconsistentLogError):
+        log.audited_head()
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="POSIX permissions, not as root"
+)
+def test_a_write_protected_log_can_still_be_read(path: Path) -> None:
+    filled(path, 2).close()
+    path.chmod(0o444)
+    try:
+        with Log.open(path, create=False) as log:
+            assert log.trusted_head(2) is not None
+    finally:
+        path.chmod(0o644)

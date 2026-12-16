@@ -48,11 +48,13 @@ class Log:
             if previous is not None and moment < previous.timestamp:
                 raise LogError("the clock is earlier than the latest tree head")
             index = self._store.size()
+            if self._store.leaf_count() != index:
+                raise InconsistentLogError("leaves were removed from or added to the log")
             self._store.add_leaf(index, leaf_hash)
             leaves = self._store.leaf_hashes(index + 1)
             head = TreeHead(tree_size=index + 1, root_hash=merkle_root(leaves), timestamp=moment)
             self._store.add_head(head)
-            if self._store.head(head.tree_size) != head:
+            if not _same_head(self._store.head(head.tree_size), head):
                 # A trigger can silently drop a row (RAISE(IGNORE)): never hand out a proof
                 # that names a head the log does not hold.
                 raise InconsistentLogError("the log did not keep the tree head just written")
@@ -71,6 +73,17 @@ class Log:
         if tree_size is None:
             return self._store.latest_head()
         return self._store.head(tree_size)
+
+    def audited_head(self) -> TreeHead | None:
+        """Return the latest head after auditing the whole log, None for an empty log."""
+        with self._store.snapshot():
+            current = self._store.latest_head()
+            if current is None:
+                if self._store.leaf_count():
+                    raise InconsistentLogError("the log has leaves but no tree head")
+                return None
+            self._audited_leaves(current)
+            return current
 
     def trusted_head(self, tree_size: int) -> TreeHead | None:
         """Return the head of this size, after auditing the whole log against its leaves.
@@ -175,3 +188,13 @@ class Log:
 
 def _now() -> datetime:
     return datetime.now(UTC).replace(microsecond=0)
+
+
+def _same_head(stored: TreeHead | None, written: TreeHead) -> bool:
+    if stored is None:
+        return False
+    same_root = hmac.compare_digest(stored.root_hash, written.root_hash)
+    return same_root and (stored.tree_size, stored.timestamp) == (
+        written.tree_size,
+        written.timestamp,
+    )

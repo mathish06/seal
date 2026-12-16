@@ -15,6 +15,7 @@ from typing import Self
 from urllib.parse import quote
 
 from seal.core.errors import InvalidProofError
+from seal.core.merkle import HASH_SIZE
 from seal.core.proof import TreeHead
 from seal.log.errors import InconsistentLogError, LogError
 
@@ -189,7 +190,11 @@ class LogStore:
         ).fetchall()
         if len(rows) != count:
             raise LogError("the log has fewer entries than requested")
-        return [bytes(row[0]) for row in rows]
+        hashes = [row[0] for row in rows]
+        # seal only writes 32-byte blobs; anything else was planted with the schema loosened.
+        if not all(isinstance(value, bytes) and len(value) == HASH_SIZE for value in hashes):
+            raise InconsistentLogError("the log holds a leaf that seal never wrote")
+        return hashes
 
     def add_leaf(self, index: int, leaf_hash: bytes) -> None:
         self._db.execute(
@@ -285,8 +290,8 @@ def _describe(error: sqlite3.DatabaseError) -> str:
     name = getattr(error, "sqlite_errorname", "")
     if name in {"SQLITE_READONLY_ROLLBACK", "SQLITE_READONLY_RECOVERY"}:
         return (
-            "the log must first finish a write interrupted by a crash: open it once as "
-            "its owner, for instance with seal log head"
+            "the log must first finish a write interrupted by a crash: open it once, for "
+            "instance with seal log head, as a user who can write the log and its folder"
         )
     if name.startswith("SQLITE_READONLY"):
         return "the log cannot be read with these permissions"
@@ -319,6 +324,9 @@ def _head_from_row(row: tuple[object, ...]) -> TreeHead:
         raise InconsistentLogError("the log holds a tree head that seal never wrote")
     try:
         moment = datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-        return TreeHead(tree_size=tree_size, root_hash=root_hash, timestamp=moment)
-    except (ValueError, InvalidProofError):
+    except ValueError:
         raise InconsistentLogError("the log holds a timestamp that seal never wrote") from None
+    try:
+        return TreeHead(tree_size=tree_size, root_hash=root_hash, timestamp=moment)
+    except InvalidProofError:
+        raise InconsistentLogError("the log holds a tree head that seal never wrote") from None

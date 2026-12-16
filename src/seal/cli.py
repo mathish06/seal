@@ -125,6 +125,8 @@ def _append(log_path: Path | None, leaf: bytes) -> LogEntry:
     with open_log(log_path, create=True) as log:
         try:
             return log.append(leaf)
+        except InconsistentLogError as error:
+            fail(f"THE LOG WAS TAMPERED WITH: {error}. Nothing was sealed.", EXIT_FAILED)
         except LogError as error:
             fail(f"cannot add the file to the log: {error}")
         except sqlite3.Error:

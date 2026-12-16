@@ -55,7 +55,9 @@ def log_head(log_path: LogPath = None) -> None:
     """Show the latest tree head. Keep it outside the log to check the log later."""
     with open_log(log_path, create=False) as log:
         try:
-            head = log.head()
+            head = log.audited_head()
+        except InconsistentLogError as error:
+            fail(f"THE LOG WAS TAMPERED WITH: {error}. Do not keep this tree head.", EXIT_FAILED)
         except (LogError, sqlite3.Error):
             fail("cannot read the log")
     if head is None:

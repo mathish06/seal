@@ -376,3 +376,41 @@ def test_a_malformed_head_row_is_a_negative_verdict(
 
     assert run("verify", three[1], "--log", private_log).exit_code == 1
     assert run("log", "check", *kept).exit_code == 1
+
+
+def test_log_head_refuses_to_show_a_head_of_a_tampered_log(
+    three: list[Path], private_log: Path, tamper: Tamper
+) -> None:
+    tamper(private_log, ("UPDATE tree_heads SET timestamp = 'garbage' WHERE tree_size = 3", ()))
+
+    result = run("log", "head")
+
+    assert result.exit_code == 1
+    assert "TAMPERED" in result.output
+    assert "root_hash" not in result.output
+
+
+def test_sealing_into_a_tampered_log_fails_with_1(
+    tmp_path: Path, three: list[Path], private_log: Path, tamper: Tamper
+) -> None:
+    tamper(private_log, ("INSERT INTO leaves VALUES (?, zeroblob(32))", (2**63 - 1,)))
+    path = tmp_path / "late.txt"
+    path.write_bytes(b"late")
+
+    result = run("file", path)
+
+    assert result.exit_code == 1
+    assert "TAMPERED" in result.output
+    assert not path.with_name("late.txt.seal.json").exists()
+
+
+def test_log_head_audits_before_offering_a_head_to_keep(
+    three: list[Path], private_log: Path, tamper: Tamper
+) -> None:
+    """Every row is well formed, but a leaf no longer matches the heads after it."""
+    tamper(private_log, ("UPDATE leaves SET leaf_hash = zeroblob(32) WHERE leaf_index = 2", ()))
+
+    result = run("log", "head")
+
+    assert result.exit_code == 1
+    assert "root_hash" not in result.output
