@@ -8,6 +8,7 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -17,6 +18,7 @@ from seal.core.merkle import (
     verify_consistency,
     verify_inclusion,
 )
+from seal.log import store as store_module
 from seal.log.errors import InconsistentLogError, LogError
 from seal.log.log import Log
 from seal.log.store import LogStore, file_uri
@@ -146,7 +148,7 @@ def test_a_process_killed_in_the_middle_of_an_append_leaves_no_trace(path: Path)
     filled(path, 2).close()
     script = (
         "import os, sys; from pathlib import Path; from datetime import UTC, datetime\n"
-        "from seal.log.log import Log; from seal.log.store import LogStore, file_uri\n"
+        "from seal.log.log import Log; from seal.log.store import LogStore\n"
         "LogStore.add_head = lambda *a: os._exit(3)\n"
         "log = Log.open(Path(sys.argv[1]), create=True)\n"
         "log.append(bytes(32), datetime(2027, 1, 1, tzinfo=UTC))\n"
@@ -461,17 +463,6 @@ def test_a_reader_cannot_write(path: Path) -> None:
     assert path.read_bytes() == before
 
 
-def test_a_read_only_log_file_can_still_be_read(path: Path) -> None:
-    filled(path, 2).close()
-    path.chmod(0o444)
-    try:
-        with Log.open(path, create=False) as log:
-            head = log.trusted_head(2)
-            assert head is not None
-    finally:
-        path.chmod(0o644)
-
-
 def test_a_reader_recovers_from_a_crash_that_left_a_journal(path: Path) -> None:
     """A crash after SQLite spilled the append to disk leaves a hot journal to roll back."""
     filled(path, 2).close()
@@ -541,3 +532,185 @@ def test_the_time_is_read_once_the_lock_is_held(path: Path) -> None:
 )
 def test_file_uris_keep_every_path_a_path(posix_path: str, expected: str) -> None:
     assert file_uri(posix_path) == expected
+
+
+def test_check_detects_a_log_rebuilt_from_scratch(path: Path) -> None:
+    with filled(path, 5) as log:
+        kept = log.head()
+        assert kept is not None
+    path.unlink()
+    with Log.open(path, create=True) as log:
+        for leaf in leaves(7, start=500):
+            log.append(leaf, NOW)
+
+        with pytest.raises(InconsistentLogError):
+            log.check(kept.tree_size, kept.root_hash)
+
+
+@pytest.mark.parametrize("size", [6, 100])
+def test_check_detects_a_log_smaller_than_the_kept_head(path: Path, size: int) -> None:
+    with filled(path, 5) as log, pytest.raises(InconsistentLogError, match="smaller"):
+        log.check(size, merkle_root(leaves(5)))
+
+
+def test_check_of_an_empty_log(path: Path) -> None:
+    with Log.open(path, create=True) as log:
+        assert log.check(0, merkle_root([])) is None
+        with pytest.raises(InconsistentLogError, match="smaller"):
+            log.check(1, merkle_root(leaves(1)))
+        with pytest.raises(InconsistentLogError, match="empty tree"):
+            log.check(0, bytes(32))
+
+
+def test_a_log_with_leaves_but_no_head_is_tampering(
+    path: Path, tamper: Callable[..., None]
+) -> None:
+    filled(path, 3).close()
+    tamper(path, ("DELETE FROM tree_heads", ()))
+
+    with Log.open(path, create=False) as log:
+        with pytest.raises(InconsistentLogError, match="no tree head"):
+            log.check(0, merkle_root([]))
+        with pytest.raises(InconsistentLogError, match="no tree head"):
+            log.trusted_head(1)
+
+
+def test_a_deleted_latest_head_is_tampering_not_a_foreign_proof(
+    path: Path, tamper: Callable[..., None]
+) -> None:
+    """The entry under dispute is the last one: its head must not just vanish."""
+    filled(path, 4).close()
+    tamper(path, ("DELETE FROM tree_heads WHERE tree_size = 4", ()))
+
+    with Log.open(path, create=False) as log, pytest.raises(InconsistentLogError):
+        log.trusted_head(4)
+
+
+def test_a_log_from_an_unknown_version_is_refused(path: Path) -> None:
+    filled(path, 1).close()
+    with raw(path) as db:
+        db.execute("UPDATE meta SET value = '2' WHERE key = 'schema'")
+    db.close()
+
+    with pytest.raises(LogError, match="unknown version"):
+        Log.open(path, create=False)
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [("timestamp", "yesterday"), ("timestamp", "2026-02-30T00:00:00Z"), ("timestamp", 7)],
+)
+def test_a_head_row_seal_never_writes_is_tampering(
+    path: Path, tamper: Callable[..., None], column: str, value: object
+) -> None:
+    filled(path, 2).close()
+    tamper(path, (f"UPDATE tree_heads SET {column} = ? WHERE tree_size = 1", (value,)))  # noqa: S608
+
+    with Log.open(path, create=False) as log, pytest.raises(InconsistentLogError):
+        log.check(0, merkle_root([]))
+
+
+def test_a_trigger_hidden_under_a_statistics_name_is_tampering(path: Path) -> None:
+    filled(path, 2).close()
+    # A name starting with sqlite_ is reserved: only a direct edit of the schema gets it.
+    with raw(path) as db:
+        db.execute("PRAGMA writable_schema = ON")
+        db.execute(
+            "INSERT INTO sqlite_master VALUES ('trigger', 'sqlite_stat_x', 'tree_heads', 0, "
+            "'CREATE TRIGGER sqlite_stat_x BEFORE INSERT ON tree_heads "
+            "BEGIN SELECT RAISE(IGNORE); END')"
+        )
+    db.close()
+
+    with pytest.raises(InconsistentLogError, match="safeguards"):
+        Log.open(path, create=True)
+
+
+def test_an_append_whose_head_is_dropped_fails(path: Path) -> None:
+    store = LogStore(path, create=True)
+    store._db.execute(
+        "CREATE TEMP TRIGGER drop_heads BEFORE INSERT ON main.tree_heads "
+        "BEGIN SELECT RAISE(IGNORE); END"
+    )
+    log = Log(store)
+
+    with pytest.raises(InconsistentLogError, match="did not keep"):
+        log.append(leaves(1)[0], NOW)
+    assert store.size() == 0  # the leaf was rolled back with it
+    log.close()
+
+
+def test_a_wal_log_is_refused(path: Path) -> None:
+    filled(path, 1).close()
+    with raw(path) as db:
+        db.execute("PRAGMA journal_mode = WAL")
+    db.close()
+
+    with pytest.raises(LogError, match="journal mode"):
+        Log.open(path, create=False)
+
+
+def test_audits_see_one_state_while_another_process_appends(path: Path) -> None:
+    """An honest log being appended to must never look rewritten to a reader."""
+    with Log.open(path, create=True) as log:  # real times: the writer appends after them
+        for leaf in leaves(3):
+            log.append(leaf)
+    script = (
+        "import sys; from pathlib import Path\n"
+        "from seal.log.log import Log\n"
+        "log = Log.open(Path(sys.argv[1]), create=True)\n"
+        "for n in range(200):\n"
+        "    log.append(n.to_bytes(32, 'big'))\n"
+    )
+    writer = subprocess.Popen([sys.executable, "-c", script, str(path)])  # noqa: S603
+    audits = 0
+    try:
+        with Log.open(path, create=False) as log:
+            while writer.poll() is None or audits < 20:
+                assert log.trusted_head(1) is not None
+                log.check(1, merkle_root(leaves(1)))
+                audits += 1
+    finally:
+        writer.wait()
+    assert writer.returncode == 0
+    assert audits >= 20
+
+
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        ("SQLITE_READONLY_ROLLBACK", "open it once as its owner"),
+        ("SQLITE_READONLY_RECOVERY", "open it once as its owner"),
+        ("SQLITE_READONLY_DIRECTORY", "permissions"),
+        ("SQLITE_BUSY", "busy"),
+        ("SQLITE_NOTADB", "not a seal log"),
+    ],
+)
+def test_sqlite_errors_are_named(name: str, message: str) -> None:
+    error = sqlite3.OperationalError("details")
+    error.sqlite_errorname = name
+
+    assert message in store_module._describe(error)
+
+
+def test_the_read_only_fallback_opens_the_log(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """When rw cannot open at all (read-only file system), ro still reads the log."""
+    filled(path, 2).close()
+    real_connect = sqlite3.connect
+
+    def no_rw(database: str, **options: Any) -> sqlite3.Connection:  # noqa: ANN401
+        if "mode=rw" in database:
+            raise sqlite3.OperationalError("unable to open database file")
+        connection: sqlite3.Connection = real_connect(database, **options)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", no_rw)
+    with Log.open(path, create=False) as log:
+        assert log.trusted_head(2) is not None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
+def test_the_log_directory_is_private(path: Path) -> None:
+    filled(path, 0).close()
+
+    assert path.parent.stat().st_mode & 0o777 == 0o700

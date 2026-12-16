@@ -14,6 +14,7 @@ from types import TracebackType
 from typing import Self
 from urllib.parse import quote
 
+from seal.core.errors import InvalidProofError
 from seal.core.proof import TreeHead
 from seal.log.errors import InconsistentLogError, LogError
 
@@ -67,8 +68,8 @@ class LogStore:
     def __init__(self, path: Path, *, create: bool) -> None:
         """Open a log. Without `create`, no file is created and nothing is ever written.
 
-        Reading uses a read-write connection made query-only: SQLite can then roll back
-        the journal of an append interrupted by a crash, which a read-only one cannot.
+        Reading uses a connection made query-only: no SQL can change the log, but SQLite
+        can still roll back the journal of an append interrupted by a crash.
         """
         if create:
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -123,6 +124,10 @@ class LogStore:
         if objects != _expected_objects():
             # A seal log whose tables or triggers differ: someone changed its safeguards.
             raise InconsistentLogError("the safeguards of the log were removed or changed")
+        # seal never turns WAL on. In WAL mode a reader would create files next to the log.
+        (mode,) = self._db.execute("PRAGMA journal_mode").fetchone()
+        if str(mode).lower() != "delete":
+            raise LogError("the log uses a journal mode that seal does not support")
 
     def _objects(self) -> set[tuple[str, str, str | None]]:
         """The tables, indexes and triggers of the file, as SQLite records them.
@@ -134,7 +139,7 @@ class LogStore:
         return {
             (str(kind), str(name), sql)
             for kind, name, sql in rows
-            if not str(name).startswith("sqlite_stat")
+            if not (kind == "table" and name in _STATISTICS_TABLES)
         }
 
     @contextmanager
@@ -154,6 +159,20 @@ class LogStore:
             if self._db.in_transaction:
                 self._db.execute("ROLLBACK")
             raise
+
+    @contextmanager
+    def snapshot(self) -> Iterator[None]:
+        """Read a consistent state: appends made meanwhile by others stay invisible.
+
+        Without it, each query of an audit could see a different log, and an honest log
+        being appended to would look rewritten.
+        """
+        self._db.execute("BEGIN")
+        try:
+            yield
+        finally:
+            if self._db.in_transaction:
+                self._db.execute("ROLLBACK")  # nothing to keep: a snapshot only reads
 
     def size(self) -> int:
         row = self._db.execute("SELECT coalesce(max(leaf_index) + 1, 0) FROM leaves").fetchone()
@@ -220,6 +239,9 @@ class LogStore:
         self.close()
 
 
+# Tables that ANALYZE or PRAGMA optimize may add: data for the query planner, no behaviour.
+_STATISTICS_TABLES = frozenset({"sqlite_stat1", "sqlite_stat2", "sqlite_stat3", "sqlite_stat4"})
+
 _META_SQL = "CREATE TABLE meta (\n    key TEXT PRIMARY KEY,\n    value TEXT NOT NULL\n) STRICT"
 
 
@@ -227,7 +249,9 @@ def _connect_existing(path: Path) -> sqlite3.Connection:
     """Open an existing log without ever creating one: mode=rw refuses a missing file."""
     if not path.is_file():
         raise LogError("there is no log at this path")
-    for mode in ("rw", "ro"):  # ro only when the file or its folder cannot be written
+    # rw already falls back to read-only by itself for a write-protected file; ro remains
+    # for the rare cases where rw cannot open at all (a read-only file system, for instance).
+    for mode in ("rw", "ro"):
         try:
             return sqlite3.connect(
                 f"{_file_uri(path)}?mode={mode}",
@@ -259,8 +283,13 @@ def file_uri(posix_path: str) -> str:
 def _describe(error: sqlite3.DatabaseError) -> str:
     """Name the problem: an interrupted write is not the same thing as a foreign file."""
     name = getattr(error, "sqlite_errorname", "")
+    if name in {"SQLITE_READONLY_ROLLBACK", "SQLITE_READONLY_RECOVERY"}:
+        return (
+            "the log must first finish a write interrupted by a crash: open it once as "
+            "its owner, for instance with seal log head"
+        )
     if name.startswith("SQLITE_READONLY"):
-        return "the log needs to finish an interrupted write: run seal file once, as its owner"
+        return "the log cannot be read with these permissions"
     if name in {"SQLITE_BUSY", "SQLITE_LOCKED"}:
         return "the log is busy, try again"
     return "this file is not a seal log"
@@ -282,13 +311,14 @@ def _format_timestamp(moment: datetime) -> str:
 
 
 def _head_from_row(row: tuple[object, ...]) -> TreeHead:
+    """Read a stored head. seal never writes a malformed one: it can only be tampering."""
     tree_size, root_hash, timestamp = row
     if not isinstance(tree_size, int) or not isinstance(root_hash, bytes):
-        raise LogError("the log holds a malformed tree head")
+        raise InconsistentLogError("the log holds a tree head that seal never wrote")
     if not isinstance(timestamp, str):
-        raise LogError("the log holds a malformed tree head")
+        raise InconsistentLogError("the log holds a tree head that seal never wrote")
     try:
         moment = datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-    except ValueError:
-        raise LogError("the log holds a malformed timestamp") from None
-    return TreeHead(tree_size=tree_size, root_hash=root_hash, timestamp=moment)
+        return TreeHead(tree_size=tree_size, root_hash=root_hash, timestamp=moment)
+    except (ValueError, InvalidProofError):
+        raise InconsistentLogError("the log holds a timestamp that seal never wrote") from None

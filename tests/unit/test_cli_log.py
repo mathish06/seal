@@ -354,3 +354,25 @@ def test_check_of_an_empty_log_against_the_empty_tree(tmp_path: Path) -> None:
     assert run("log", "check", "0", empty_root, "--log", empty).exit_code == 0
     assert run("log", "check", "0", "00" * 32, "--log", empty).exit_code == 1
     assert run("log", "check", "1", empty_root, "--log", empty).exit_code == 1
+
+
+def test_a_deleted_latest_head_makes_verify_fail_with_1(
+    three: list[Path], private_log: Path, tamper: Tamper
+) -> None:
+    tamper(private_log, ("DELETE FROM tree_heads WHERE tree_size = 3", ()))
+
+    result = run("verify", three[2], "--log", private_log)
+
+    assert result.exit_code == 1
+    assert "REWRITTEN" in result.output
+    assert "does not come from this log" not in result.output
+
+
+def test_a_malformed_head_row_is_a_negative_verdict(
+    three: list[Path], private_log: Path, tamper: Tamper
+) -> None:
+    kept = head_of(run("log", "head").output)
+    tamper(private_log, ("UPDATE tree_heads SET timestamp = 'garbage' WHERE tree_size = 1", ()))
+
+    assert run("verify", three[1], "--log", private_log).exit_code == 1
+    assert run("log", "check", *kept).exit_code == 1

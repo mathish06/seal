@@ -104,9 +104,10 @@ Log: /home/you/.local/share/seal/log.db
 
 What protects the log, and what does not:
 
-- SQLite triggers refuse `UPDATE`, `DELETE`, gaps in the leaf indices and tree heads older than the previous one. Every open compares the tables and triggers of the file with the expected schema (statistics tables that SQLite adds by itself are ignored): a log whose safeguards were dropped or weakened is reported as tampered with (exit 1), and a file that is not a seal log is refused without being changed. Commands that only read never change the log: their connection is query-only. The one write they allow is SQLite rolling back the journal of an append interrupted by a crash, which restores the log as it was.
+- SQLite triggers refuse `UPDATE`, `DELETE`, gaps in the leaf indices and tree heads older than the previous one. Every open compares the tables and triggers of the file with the expected schema (statistics tables that SQLite adds by itself are ignored): a log whose safeguards were dropped or weakened is reported as tampered with (exit 1), and a file that is not a seal log is refused without being changed. Commands that only read never change the log: their connection is query-only, and they read one consistent state even while another process appends. The one write they allow is SQLite rolling back the journal of an append interrupted by a crash, which restores the log as it was. A log switched to WAL mode is refused. Each append reads back the tree head it wrote.
 - The triggers stop mistakes, not the owner of the file, who can rewrite leaves and heads and put the triggers back. Such a rewrite is only detected against a tree head kept outside the log. Signed tree heads (milestone 3) and anchoring (milestone 4) will make such heads verifiable by others.
 - Times are not part of the tree. A time moved without breaking the order of the heads cannot be detected until heads are signed.
+- Whoever can write to the folder of the log can also leave a rollback journal there, which the next command will apply. The default folder is private (0700), and a kept tree head still catches the result.
 - If writing the proof fails after the file was added to the log (disk full, a proof created at the same moment), the log keeps an entry whose salt is lost. It is harmless for the integrity of the log, but that entry can never be verified.
 
 ## Proof format (version 1)
@@ -173,7 +174,7 @@ The test suite flips every bit of a proof file and checks that verification fail
 - Text taken from a proof is escaped before it is printed, so a crafted file name cannot send control sequences to the terminal.
 - Rich tracebacks are disabled because they can print local variables, the salt among them.
 - Each append to the log stores the leaf and the new tree head in one `BEGIN IMMEDIATE` transaction: after a crash both exist or neither does, and two concurrent writers cannot take the same index. The time is read once the lock is held, so heads never go back in time. The tests kill a process in the middle of an append and run concurrent writers.
-- The root is recomputed from all the leaves at each append. It is linear in the size of the log: simple to audit, fine for a local log, and to be replaced by cached subtrees on a server.
+- The root is recomputed from all the leaves at each append, and `seal verify --log` and `seal log check` audit the whole log. Both are linear in its size: about one second per 100,000 entries. Simple to audit and fine for a local log; a server will cache subtrees.
 
 ## Development
 
