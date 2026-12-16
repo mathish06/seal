@@ -19,7 +19,7 @@ from seal.core.merkle import (
 )
 from seal.log.errors import InconsistentLogError, LogError
 from seal.log.log import Log
-from seal.log.store import LogStore
+from seal.log.store import LogStore, file_uri
 
 NOW = datetime(2026, 12, 16, 9, 30, tzinfo=UTC)
 
@@ -146,7 +146,7 @@ def test_a_process_killed_in_the_middle_of_an_append_leaves_no_trace(path: Path)
     filled(path, 2).close()
     script = (
         "import os, sys; from pathlib import Path; from datetime import UTC, datetime\n"
-        "from seal.log.log import Log; from seal.log.store import LogStore\n"
+        "from seal.log.log import Log; from seal.log.store import LogStore, file_uri\n"
         "LogStore.add_head = lambda *a: os._exit(3)\n"
         "log = Log.open(Path(sys.argv[1]), create=True)\n"
         "log.append(bytes(32), datetime(2027, 1, 1, tzinfo=UTC))\n"
@@ -201,8 +201,10 @@ def test_check_accepts_a_log_that_only_grew(path: Path) -> None:
         for leaf in leaves(4, start=50):
             log.append(leaf, NOW)
 
-        assert log.check(kept.tree_size, kept.root_hash).tree_size == 9
-        assert log.check(0, merkle_root([])).tree_size == 9
+        for size, root in ((kept.tree_size, kept.root_hash), (0, merkle_root([]))):
+            current = log.check(size, root)
+            assert current is not None
+            assert current.tree_size == 9
 
 
 def test_check_detects_a_rewritten_entry(path: Path, tamper: Callable[..., None]) -> None:
@@ -270,7 +272,7 @@ def test_a_backdated_head_is_caught_when_it_breaks_the_order(
     with Log.open(path, create=False) as log:
         with pytest.raises(InconsistentLogError, match="older"):
             log.check(latest.tree_size, latest.root_hash)
-        with pytest.raises(InconsistentLogError, match="out of order"):
+        with pytest.raises(InconsistentLogError, match="older"):
             log.trusted_head(2)
 
 
@@ -399,3 +401,143 @@ def test_an_error_after_sqlite_rolled_back_is_not_hidden(path: Path) -> None:
             store.add_leaf(0, bytes(32))
     finally:
         store.close()
+
+
+def test_a_head_older_than_the_previous_one_is_caught(
+    path: Path, tamper: Callable[..., None]
+) -> None:
+    with filled(path, 3) as log:
+        latest = log.head()
+        assert latest is not None
+    tamper(
+        path,
+        ("UPDATE tree_heads SET timestamp = '2026-12-16T10:00:00Z' WHERE tree_size = 1", ()),
+    )
+
+    with Log.open(path, create=False) as log:
+        with pytest.raises(InconsistentLogError, match="older"):
+            log.trusted_head(3)
+        with pytest.raises(InconsistentLogError, match="older"):
+            log.check(latest.tree_size, latest.root_hash)
+
+
+def test_a_gap_hidden_by_an_extra_leaf_is_caught(path: Path, tamper: Callable[..., None]) -> None:
+    """Same number of leaves, but one is missing in the middle and one is past the end."""
+    with filled(path, 5) as log:
+        latest = log.head()
+        assert latest is not None
+    tamper(
+        path,
+        ("DELETE FROM leaves WHERE leaf_index = 1", ()),
+        ("INSERT INTO leaves VALUES (5, ?)", (bytes(32),)),
+    )
+
+    with Log.open(path, create=False) as log:
+        with pytest.raises(InconsistentLogError, match="removed"):
+            log.check(latest.tree_size, latest.root_hash)
+        with pytest.raises(InconsistentLogError, match="removed"):
+            log.trusted_head(2)
+
+
+def test_a_missing_head_is_caught(path: Path, tamper: Callable[..., None]) -> None:
+    with filled(path, 5) as log:
+        latest = log.head()
+        assert latest is not None
+    tamper(path, ("DELETE FROM tree_heads WHERE tree_size = 3", ()))
+
+    with Log.open(path, create=False) as log:
+        with pytest.raises(InconsistentLogError, match="size 3 is missing"):
+            log.check(latest.tree_size, latest.root_hash)
+        with pytest.raises(InconsistentLogError, match="missing"):
+            log.trusted_head(2)
+
+
+def test_a_reader_cannot_write(path: Path) -> None:
+    filled(path, 1).close()
+    before = path.read_bytes()
+
+    with Log.open(path, create=False) as log, pytest.raises(sqlite3.OperationalError):
+        log._store._db.execute("INSERT INTO meta VALUES ('x', 'y')")
+    assert path.read_bytes() == before
+
+
+def test_a_read_only_log_file_can_still_be_read(path: Path) -> None:
+    filled(path, 2).close()
+    path.chmod(0o444)
+    try:
+        with Log.open(path, create=False) as log:
+            head = log.trusted_head(2)
+            assert head is not None
+    finally:
+        path.chmod(0o644)
+
+
+def test_a_reader_recovers_from_a_crash_that_left_a_journal(path: Path) -> None:
+    """A crash after SQLite spilled the append to disk leaves a hot journal to roll back."""
+    filled(path, 2).close()
+    script = (
+        "import os, sqlite3, sys\n"
+        "db = sqlite3.connect(sys.argv[1], isolation_level=None)\n"
+        "db.execute('PRAGMA cache_size = 1')\n"
+        "db.execute('BEGIN IMMEDIATE')\n"
+        "for index in range(2, 3000):\n"
+        "    db.execute('INSERT INTO leaves VALUES (?, randomblob(32))', (index,))\n"
+        "os._exit(3)\n"
+    )
+
+    result = subprocess.run([sys.executable, "-c", script, str(path)], check=False)  # noqa: S603
+
+    assert result.returncode == 3
+    assert path.with_name(path.name + "-journal").exists()
+    with Log.open(path, create=False) as log:
+        latest = log.head()
+        assert latest is not None
+        assert latest.tree_size == 2
+        assert log.check(2, merkle_root(leaves(2))) == latest
+
+
+def test_statistics_tables_are_not_tampering(path: Path) -> None:
+    filled(path, 3).close()
+    with raw(path) as db:
+        db.execute("ANALYZE")
+    db.close()
+
+    with Log.open(path, create=False) as log:
+        assert log.trusted_head(3) is not None
+
+
+def test_the_time_is_read_once_the_lock_is_held(path: Path) -> None:
+    """A writer that waited for another one must not stamp its head with an older time."""
+    filled(path, 0).close()
+    released = threading.Event()
+    calls: list[bool] = []
+
+    def clock() -> datetime:
+        calls.append(released.is_set())
+        return datetime.now(UTC).replace(microsecond=0)
+
+    holder = LogStore(path, create=True)
+    with holder.transaction():
+        waiter = threading.Thread(
+            target=lambda: Log(LogStore(path, create=True), clock).append(leaves(1)[0])
+        )
+        waiter.start()
+        waiter.join(timeout=0.5)
+        assert waiter.is_alive()  # blocked on the lock
+        released.set()
+    waiter.join()
+    holder.close()
+
+    assert calls == [True]
+
+
+@pytest.mark.parametrize(
+    ("posix_path", "expected"),
+    [
+        ("/srv/a b#c%?.db", "file:/srv/a%20b%23c%25%3F.db"),
+        ("C:/My Logs/log.db", "file:/C:/My%20Logs/log.db"),
+        ("//server/share/log.db", "file:////server/share/log.db"),
+    ],
+)
+def test_file_uris_keep_every_path_a_path(posix_path: str, expected: str) -> None:
+    assert file_uri(posix_path) == expected

@@ -2,6 +2,7 @@
 """The log: an RFC 9162 Merkle tree that only grows, with a tree head after each append."""
 
 import hmac
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
@@ -27,8 +28,9 @@ class Log:
     linear in the size of the log. Fine for a local log; a server will cache subtrees.
     """
 
-    def __init__(self, store: LogStore) -> None:
+    def __init__(self, store: LogStore, clock: Callable[[], datetime] | None = None) -> None:
         self._store = store
+        self._clock = clock or _now
 
     @classmethod
     def open(cls, path: Path, *, create: bool) -> Self:
@@ -41,7 +43,7 @@ class Log:
         cannot record a time earlier than the head published before it.
         """
         with self._store.transaction():
-            moment = timestamp or datetime.now(UTC).replace(microsecond=0)
+            moment = timestamp or self._clock()
             previous = self._store.latest_head()
             if previous is not None and moment < previous.timestamp:
                 raise LogError("the clock is earlier than the latest tree head")
@@ -67,43 +69,42 @@ class Log:
         return self._store.head(tree_size)
 
     def trusted_head(self, tree_size: int) -> TreeHead | None:
-        """Return the head of this size, after checking that the leaves still produce it.
+        """Return the head of this size, after auditing the whole log against its leaves.
 
-        A stored head is only a row: whoever controls the file can rewrite it, and a proof
-        that names a rewritten head would then pass. Its root is recomputed from the leaves.
+        A stored head is only a row: whoever controls the file can rewrite it. Every head
+        is recomputed from the leaves, their sizes and times must follow each other, and
+        no leaf may be missing. This catches a log that contradicts itself; a log rewritten
+        coherently, heads included, is only caught by check() and a head kept elsewhere.
         """
-        head = self._store.head(tree_size)
-        if head is None:
+        current = self._store.latest_head()
+        if current is None or tree_size > current.tree_size:
             return None
-        if self._store.size() < tree_size:
-            raise InconsistentLogError("the log has fewer leaves than this tree head")
-        root = merkle_root(self._store.leaf_hashes(tree_size))
-        if not hmac.compare_digest(root, head.root_hash):
-            raise InconsistentLogError("this tree head no longer matches the leaves")
-        # The tree does not commit to times: a moved date can only be caught when it breaks
-        # the order with its neighbours. Signed tree heads (milestone 3) will bind it.
-        before, after = self._store.head(tree_size - 1), self._store.head(tree_size + 1)
-        if (before and before.timestamp > head.timestamp) or (
-            after and after.timestamp < head.timestamp
-        ):
-            raise InconsistentLogError("the date of this tree head is out of order")
-        return head
+        self._audited_leaves(current)
+        return self._store.head(tree_size)
 
     def consistency_proof(self, old_size: int, new_size: int) -> tuple[bytes, ...]:
         if not 0 <= old_size <= new_size:
             raise LogError("the old size must not exceed the new size")
         return consistency_path(self._store.leaf_hashes(new_size), old_size)
 
-    def check(self, old_size: int, old_root: bytes) -> TreeHead:
+    def check(self, old_size: int, old_root: bytes) -> TreeHead | None:
         """Raise InconsistentLogError unless the log still extends a tree head seen before.
 
         old_size and old_root must come from outside the log, for instance noted down after
         an earlier seal: the log cannot vouch for its own past. Every stored head is also
         checked against the leaves, so a rewritten head or date is caught even without a
-        kept head of that size. Returns the current head.
+        kept head of that size. Returns the current head, None for an empty log.
         """
         current = self._store.latest_head()
-        if current is None or current.tree_size < old_size:
+        if current is None:
+            if self._store.leaf_count():
+                raise InconsistentLogError("the log has leaves but no tree head")
+            # An empty log extends the empty tree, and nothing else.
+            extends_empty_tree = old_size == 0 and hmac.compare_digest(old_root, merkle_root(()))
+            if not extends_empty_tree:
+                raise InconsistentLogError("the log is smaller than the tree head you kept")
+            return None
+        if current.tree_size < old_size:
             raise InconsistentLogError("the log is smaller than the tree head you kept")
         leaves = self._audited_leaves(current)
         try:
@@ -119,22 +120,28 @@ class Log:
         return current
 
     def _audited_leaves(self, current: TreeHead) -> list[bytes]:
-        """Return the leaves after checking every stored head against them, in one pass."""
-        if self._store.leaf_count() != current.tree_size:
-            raise InconsistentLogError("leaves were removed from or added to the log")
-        if self._store.size() != current.tree_size:
+        """Return the leaves after checking every stored head against them, in one pass.
+
+        With one head per append, the heads must be exactly sizes 1 to the latest one.
+        """
+        count, size = self._store.leaf_count(), self._store.size()
+        if count != current.tree_size or size != current.tree_size:
             raise InconsistentLogError("leaves were removed from or added to the log")
         leaves = self._store.leaf_hashes(current.tree_size)
         roots = list(prefix_roots(leaves))
-        previous_time = None
+        expected_size, previous_time = 1, None
         for head in self._store.heads():
+            if head.tree_size != expected_size:
+                raise InconsistentLogError(f"the tree head of size {expected_size} is missing")
             if not hmac.compare_digest(roots[head.tree_size - 1], head.root_hash):
                 raise InconsistentLogError(
                     f"the tree head of size {head.tree_size} no longer matches the leaves"
                 )
             if previous_time is not None and head.timestamp < previous_time:
                 raise InconsistentLogError("a tree head is older than the one before it")
-            previous_time = head.timestamp
+            expected_size, previous_time = expected_size + 1, head.timestamp
+        if expected_size != current.tree_size + 1:
+            raise InconsistentLogError("tree heads were removed from the log")
         return leaves
 
     def close(self) -> None:
@@ -150,3 +157,7 @@ class Log:
         traceback: TracebackType | None,
     ) -> None:
         self.close()
+
+
+def _now() -> datetime:
+    return datetime.now(UTC).replace(microsecond=0)

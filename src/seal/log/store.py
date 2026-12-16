@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Self
+from urllib.parse import quote
 
 from seal.core.proof import TreeHead
 from seal.log.errors import InconsistentLogError, LogError
@@ -64,19 +65,16 @@ class LogStore:
     """One open SQLite log file."""
 
     def __init__(self, path: Path, *, create: bool) -> None:
-        """Open a log. Without `create`, the file is opened read-only and never changed."""
+        """Open a log. Without `create`, no file is created and nothing is ever written.
+
+        Reading uses a read-write connection made query-only: SQLite can then roll back
+        the journal of an append interrupted by a crash, which a read-only one cannot.
+        """
         if create:
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             self._db = sqlite3.connect(path, timeout=BUSY_TIMEOUT, isolation_level=None)
         else:
-            # mode=ro: no file is created and nothing is written, not even a missing table.
-            uri = f"{path.resolve().as_uri()}?mode=ro"
-            try:
-                self._db = sqlite3.connect(
-                    uri, uri=True, timeout=BUSY_TIMEOUT, isolation_level=None
-                )
-            except sqlite3.OperationalError:
-                raise LogError("there is no log at this path") from None
+            self._db = _connect_existing(path)
         try:
             self._prepare(create=create)
         except Exception:
@@ -88,11 +86,12 @@ class LogStore:
             if create and not self._objects():
                 self._create_schema()
             self._check_schema()
-        except sqlite3.DatabaseError:
-            raise LogError("this file is not a seal log") from None
-        if create:
-            # FULL: a transaction reported as committed survives a power cut.
-            self._db.execute("PRAGMA synchronous = FULL")
+        except sqlite3.DatabaseError as error:
+            raise LogError(_describe(error)) from None
+        # FULL: a transaction reported as committed survives a power cut.
+        self._db.execute("PRAGMA synchronous = FULL")
+        if not create:
+            self._db.execute("PRAGMA query_only = ON")
 
     def _create_schema(self) -> None:
         # executescript commits any open transaction first, so the script carries its own.
@@ -126,8 +125,17 @@ class LogStore:
             raise InconsistentLogError("the safeguards of the log were removed or changed")
 
     def _objects(self) -> set[tuple[str, str, str | None]]:
+        """The tables, indexes and triggers of the file, as SQLite records them.
+
+        Statistics tables that SQLite creates by itself (ANALYZE, PRAGMA optimize) are left
+        out: they change no behaviour, and must not look like tampering.
+        """
         rows = self._db.execute("SELECT type, name, sql FROM sqlite_master").fetchall()
-        return {(str(kind), str(name), sql) for kind, name, sql in rows}
+        return {
+            (str(kind), str(name), sql)
+            for kind, name, sql in rows
+            if not str(name).startswith("sqlite_stat")
+        }
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
@@ -213,6 +221,49 @@ class LogStore:
 
 
 _META_SQL = "CREATE TABLE meta (\n    key TEXT PRIMARY KEY,\n    value TEXT NOT NULL\n) STRICT"
+
+
+def _connect_existing(path: Path) -> sqlite3.Connection:
+    """Open an existing log without ever creating one: mode=rw refuses a missing file."""
+    if not path.is_file():
+        raise LogError("there is no log at this path")
+    for mode in ("rw", "ro"):  # ro only when the file or its folder cannot be written
+        try:
+            return sqlite3.connect(
+                f"{_file_uri(path)}?mode={mode}",
+                uri=True,
+                timeout=BUSY_TIMEOUT,
+                isolation_level=None,
+            )
+        except sqlite3.OperationalError:
+            continue
+    raise LogError("the log cannot be opened")
+
+
+def _file_uri(path: Path) -> str:
+    return file_uri(path.resolve().as_posix())
+
+
+def file_uri(posix_path: str) -> str:
+    """Build a file: URI that SQLite accepts for any absolute local or network path.
+
+    Path.as_uri() turns a Windows share //server/share into file://server/share, an
+    authority that SQLite refuses; file:// followed by the whole path keeps it a path.
+    """
+    prefix = "file://" if posix_path.startswith("//") else "file:"
+    if not posix_path.startswith("/"):
+        prefix += "/"  # C:/folder/log.db becomes file:/C:/folder/log.db
+    return prefix + quote(posix_path, safe="/:")
+
+
+def _describe(error: sqlite3.DatabaseError) -> str:
+    """Name the problem: an interrupted write is not the same thing as a foreign file."""
+    name = getattr(error, "sqlite_errorname", "")
+    if name.startswith("SQLITE_READONLY"):
+        return "the log needs to finish an interrupted write: run seal file once, as its owner"
+    if name in {"SQLITE_BUSY", "SQLITE_LOCKED"}:
+        return "the log is busy, try again"
+    return "this file is not a seal log"
 
 
 def _expected_objects() -> set[tuple[str, str, str | None]]:

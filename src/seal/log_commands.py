@@ -88,8 +88,12 @@ def log_check(
             fail(f"cannot read the log: {error}")
         except sqlite3.Error:
             fail("cannot read the log")
-    say(
-        f"CONSISTENT: the log of {current.tree_size} entries only grew since the tree head "
-        f"of {tree_size} entries you kept (latest head {format_time(current.timestamp)})."
-    )
+    if current is None:
+        say("CONSISTENT: the log is empty, and so was the tree head you kept.")
+    else:
+        say(
+            f"CONSISTENT: the log of {current.tree_size} entries only grew since the tree "
+            f"head of {tree_size} entries you kept (latest head "
+            f"{format_time(current.timestamp)})."
+        )
     say(f"Log: {printable(str(log_path or default_log_path()))}")

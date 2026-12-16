@@ -256,7 +256,7 @@ def test_a_forged_proof_against_a_rewritten_head_is_refused(
     verified = run("verify", forged_file, "--log", private_log)
     checked = run("log", "check", *latest)
 
-    assert verified.exit_code == 2
+    assert verified.exit_code == 1
     assert "VALID" not in verified.output.replace("INVALID", "")
     assert "REWRITTEN" in verified.output
     assert checked.exit_code == 1
@@ -285,3 +285,72 @@ def test_log_check_rejects_a_malformed_root(three: list[Path]) -> None:
 
 def test_log_check_rejects_a_negative_size(three: list[Path]) -> None:
     assert run("log", "check", "-1", "00" * 32).exit_code == 2
+
+
+def test_verify_says_that_a_coherent_rewrite_needs_a_kept_head(
+    tmp_path: Path, three: list[Path], private_log: Path, tamper: Tamper
+) -> None:
+    """The documented limit: a log rewritten as a whole agrees with itself."""
+    kept = head_of(run("log", "head").output)
+    leaf_a = decode_proof(three[0].with_name("piece-0.pdf.seal.json").read_bytes()).log.leaf_hash
+    stored = decode_proof(three[1].with_name("piece-1.pdf.seal.json").read_bytes())
+    forged_file = tmp_path / "forged.txt"
+    forged_file.write_bytes(b"never sealed")
+    digests = hash_chunks(SALT, [b"never sealed"])
+    forged_leaf = leaf_hash(digests.leaf_data())
+    with Log.open(private_log, create=False) as log:
+        leaf_c = log.consistency_proof(2, 3)[-1]  # the third leaf, a full subtree of one
+    leaves = [leaf_a, forged_leaf, leaf_c]
+    entry = LogEntry(
+        1, forged_leaf, (leaf_a,), replace(stored.log.tree_head, root_hash=merkle_root(leaves[:2]))
+    )
+    proof_path = tmp_path / "forged.txt.seal.json"
+    proof_path.write_bytes(encode_proof(build_proof("forged.txt", SALT, digests, entry)))
+    tamper(
+        private_log,
+        ("UPDATE leaves SET leaf_hash = ? WHERE leaf_index = 1", (forged_leaf,)),
+        ("UPDATE tree_heads SET root_hash = ? WHERE tree_size = 2", (merkle_root(leaves[:2]),)),
+        ("UPDATE tree_heads SET root_hash = ? WHERE tree_size = 3", (merkle_root(leaves),)),
+    )
+
+    verified = run("verify", forged_file, "--log", private_log)
+    checked = run("log", "check", *kept)
+
+    assert verified.exit_code == 0
+    assert "seal log check" in verified.output
+    assert checked.exit_code == 1
+
+
+def test_a_missing_tree_head_is_tampering(
+    three: list[Path], private_log: Path, tamper: Tamper
+) -> None:
+    kept = head_of(run("log", "head").output)
+    tamper(private_log, ("DELETE FROM tree_heads WHERE tree_size = 2", ()))
+
+    checked = run("log", "check", *kept)
+    verified = run("verify", three[0], "--log", private_log)
+
+    assert checked.exit_code == 1
+    assert "size 2 is missing" in checked.output
+    assert verified.exit_code == 1
+
+
+def test_a_deleted_leaf_makes_verify_fail_with_1(
+    three: list[Path], private_log: Path, tamper: Tamper
+) -> None:
+    tamper(private_log, ("DELETE FROM leaves WHERE leaf_index = 1", ()))
+
+    result = run("verify", three[2], "--log", private_log)
+
+    assert result.exit_code == 1
+    assert "REWRITTEN" in result.output
+
+
+def test_check_of_an_empty_log_against_the_empty_tree(tmp_path: Path) -> None:
+    empty = tmp_path / "empty.db"
+    Log.open(empty, create=True).close()
+    empty_root = merkle_root([]).hex()
+
+    assert run("log", "check", "0", empty_root, "--log", empty).exit_code == 0
+    assert run("log", "check", "0", "00" * 32, "--log", empty).exit_code == 1
+    assert run("log", "check", "1", empty_root, "--log", empty).exit_code == 1

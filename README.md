@@ -64,6 +64,7 @@ $ uv run seal verify contract.pdf --log ~/.local/share/seal/log.db
 VALID: the file matches this proof, byte for byte.
 Entry 1 of the 2 entries recorded in your log on 2026-12-16T08:33:37Z.
 Your log is trusted by you alone: to anyone else, this still proves neither the origin nor the date of the file, until tree heads are signed and anchored.
+The log agrees with itself, but a log rewritten as a whole would too: compare it with a tree head you kept elsewhere, using seal log check.
 Not authenticated: filename contract.pdf
 
 $ echo "x" >> contract.pdf
@@ -99,11 +100,11 @@ Log: /home/you/.local/share/seal/log.db
 
 `seal log check SIZE ROOT` builds a consistency proof from the kept tree head to the latest one and verifies it (RFC 9162 section 2.1.4). If any of the first SIZE entries was changed, removed or reordered, or if the log was replaced, the old root cannot be rebuilt and the command exits with 1. It also recomputes every stored tree head from the leaves in one pass, checks that their times never go backwards, and that no leaf is missing or extra.
 
-`seal verify --log` does not trust a stored tree head as such: it recomputes its root from the leaves of the log, and refuses a head whose time breaks the order with its neighbours.
+`seal verify --log` does not trust a stored tree head as such: it first audits the whole log the same way (every head recomputed, sizes 1 to n all present, times in order, no leaf missing or extra) and exits with 1 if the log contradicts itself. A log rewritten as a whole, heads included, agrees with itself: only `seal log check` against a head kept elsewhere catches it, and `verify` says so.
 
 What protects the log, and what does not:
 
-- SQLite triggers refuse `UPDATE`, `DELETE`, gaps in the leaf indices and tree heads older than the previous one. Every open compares the tables and triggers of the file with the expected schema: a log whose safeguards were dropped or weakened is reported as tampered with (exit 1), and a file that is not a seal log is refused without being changed. Commands that only read open the file read-only.
+- SQLite triggers refuse `UPDATE`, `DELETE`, gaps in the leaf indices and tree heads older than the previous one. Every open compares the tables and triggers of the file with the expected schema (statistics tables that SQLite adds by itself are ignored): a log whose safeguards were dropped or weakened is reported as tampered with (exit 1), and a file that is not a seal log is refused without being changed. Commands that only read never change the log: their connection is query-only. The one write they allow is SQLite rolling back the journal of an append interrupted by a crash, which restores the log as it was.
 - The triggers stop mistakes, not the owner of the file, who can rewrite leaves and heads and put the triggers back. Such a rewrite is only detected against a tree head kept outside the log. Signed tree heads (milestone 3) and anchoring (milestone 4) will make such heads verifiable by others.
 - Times are not part of the tree. A time moved without breaking the order of the heads cannot be detected until heads are signed.
 - If writing the proof fails after the file was added to the log (disk full, a proof created at the same moment), the log keeps an entry whose salt is lost. It is harmless for the integrity of the log, but that entry can never be verified.

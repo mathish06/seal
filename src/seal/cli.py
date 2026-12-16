@@ -114,6 +114,10 @@ def verify_file(
         f"on {format_time(head.timestamp)}."
     )
     say(LOCAL_TRUST)
+    say(
+        "The log agrees with itself, but a log rewritten as a whole would too: compare it "
+        "with a tree head you kept elsewhere, using seal log check."
+    )
     say(f"Not authenticated: filename {printable(proof.subject.filename)}")
 
 
@@ -130,13 +134,16 @@ def _append(log_path: Path | None, leaf: bytes) -> LogEntry:
 def _trusted_head(log_path: Path, proof: Proof) -> TreeHead:
     """Read, from a log the user trusts, the tree head the proof claims to belong to.
 
-    The head is recomputed from the leaves of the log: a rewritten row is not trusted.
+    The whole log is audited first: every head is recomputed from the leaves.
     """
     with open_log(log_path, create=False) as log:
         try:
             head = log.trusted_head(proof.log.tree_head.tree_size)
         except InconsistentLogError as error:
-            fail(f"THE LOG WAS REWRITTEN: {error}. Nothing can be verified against it.")
+            fail(
+                f"THE LOG WAS REWRITTEN: {error}. Nothing can be verified against it.",
+                EXIT_FAILED,
+            )
         except (LogError, sqlite3.Error):
             fail("cannot read the log")
     if head is None:
