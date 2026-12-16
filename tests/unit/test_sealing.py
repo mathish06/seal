@@ -193,3 +193,25 @@ def test_a_log_entry_with_a_wrong_path_cannot_build_a_proof() -> None:
 
     with pytest.raises(InvalidProofError):
         build_proof("a", SALT, proof.subject.digests, broken)
+
+
+@pytest.mark.parametrize(("index", "size"), [(0, 5), (3, 5), (4, 5), (6, 8)])
+def test_every_flipped_bit_is_rejected_against_a_trusted_head(index: int, size: int) -> None:
+    """With a trusted head, even the timestamp is checked: only the filename may change."""
+    proof, head = proof_in_log(index, size)
+    raw = encode_proof(proof)
+    accepted = 0
+    for position in range(len(raw) * 8):
+        flipped = bytearray(raw)
+        flipped[position // 8] ^= 1 << position % 8
+        try:
+            tampered = decode_proof(bytes(flipped))
+            # As seal verify does: the file is hashed with the salt the proof gives.
+            digests = hash_chunks(tampered.subject.salt, [CONTENT])
+            verify_proof(tampered, digests, trusted_head=head)
+        except SealError:
+            continue
+        accepted += 1
+        restored = replace(tampered, subject=replace(tampered.subject, filename="a"))
+        assert restored == proof, f"bit {position} altered an authenticated field"
+    assert accepted > 0

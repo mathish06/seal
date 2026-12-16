@@ -42,6 +42,8 @@ def open_log(path: Path | None, *, create: bool) -> Log:
     """Open the log, or end with code 2 and a message that names the problem."""
     try:
         return Log.open(path or default_log_path(), create=create)
+    except InconsistentLogError as error:
+        fail(f"THE LOG WAS TAMPERED WITH: {error}.", EXIT_FAILED)
     except LogError as error:
         fail(f"cannot use the log: {error}")
     except (OSError, sqlite3.Error):
@@ -82,7 +84,9 @@ def log_check(
             current = log.check(tree_size, bytes.fromhex(root_hash))
         except InconsistentLogError as error:
             fail(f"INCONSISTENT: {error}. The log was rewritten or replaced.", EXIT_FAILED)
-        except (LogError, sqlite3.Error):
+        except LogError as error:
+            fail(f"cannot read the log: {error}")
+        except sqlite3.Error:
             fail("cannot read the log")
     say(
         f"CONSISTENT: the log of {current.tree_size} entries only grew since the tree head "

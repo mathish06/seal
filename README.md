@@ -97,12 +97,16 @@ CONSISTENT: the log of 5 entries only grew since the tree head of 2 entries you 
 Log: /home/you/.local/share/seal/log.db
 ```
 
-`seal log check SIZE ROOT` builds a consistency proof from the kept tree head to the latest one and verifies it (RFC 9162 section 2.1.4). If any of the first SIZE entries was changed, removed or reordered, or if the log was replaced, the old root cannot be rebuilt and the command exits with 1. It also checks that the stored leaves still produce the latest stored root.
+`seal log check SIZE ROOT` builds a consistency proof from the kept tree head to the latest one and verifies it (RFC 9162 section 2.1.4). If any of the first SIZE entries was changed, removed or reordered, or if the log was replaced, the old root cannot be rebuilt and the command exits with 1. It also recomputes every stored tree head from the leaves in one pass, checks that their times never go backwards, and that no leaf is missing or extra.
+
+`seal verify --log` does not trust a stored tree head as such: it recomputes its root from the leaves of the log, and refuses a head whose time breaks the order with its neighbours.
 
 What protects the log, and what does not:
 
-- SQLite triggers refuse `UPDATE`, `DELETE` and gaps in the leaf indices. They stop mistakes, not the owner of the file, who can drop them.
-- A rewrite by whoever controls the file is only detected against a tree head kept outside the log. Signed tree heads (milestone 3) and anchoring (milestone 4) will make such heads verifiable by others.
+- SQLite triggers refuse `UPDATE`, `DELETE`, gaps in the leaf indices and tree heads older than the previous one. Every open compares the tables and triggers of the file with the expected schema: a log whose safeguards were dropped or weakened is reported as tampered with (exit 1), and a file that is not a seal log is refused without being changed. Commands that only read open the file read-only.
+- The triggers stop mistakes, not the owner of the file, who can rewrite leaves and heads and put the triggers back. Such a rewrite is only detected against a tree head kept outside the log. Signed tree heads (milestone 3) and anchoring (milestone 4) will make such heads verifiable by others.
+- Times are not part of the tree. A time moved without breaking the order of the heads cannot be detected until heads are signed.
+- If writing the proof fails after the file was added to the log (disk full, a proof created at the same moment), the log keeps an entry whose salt is lost. It is harmless for the integrity of the log, but that entry can never be verified.
 
 ## Proof format (version 1)
 
@@ -167,7 +171,7 @@ The test suite flips every bit of a proof file and checks that verification fail
 - Proof files are written atomically: written to a temporary file in the same directory, flushed and `fsync`ed, then published with `os.link`, which fails if the target exists. A crash leaves either a complete proof or none. `os.replace` is not used for this because it would silently overwrite a proof created in the meantime.
 - Text taken from a proof is escaped before it is printed, so a crafted file name cannot send control sequences to the terminal.
 - Rich tracebacks are disabled because they can print local variables, the salt among them.
-- Each append to the log stores the leaf and the new tree head in one `BEGIN IMMEDIATE` transaction: after a crash both exist or neither does, and two concurrent writers cannot take the same index. The tests kill a process in the middle of an append and run concurrent writers.
+- Each append to the log stores the leaf and the new tree head in one `BEGIN IMMEDIATE` transaction: after a crash both exist or neither does, and two concurrent writers cannot take the same index. The time is read once the lock is held, so heads never go back in time. The tests kill a process in the middle of an append and run concurrent writers.
 - The root is recomputed from all the leaves at each append. It is linear in the size of the log: simple to audit, fine for a local log, and to be replaced by cached subtrees on a server.
 
 ## Development
@@ -182,7 +186,7 @@ uv run bandit -r src
 
 CI runs the same checks, plus `semgrep --config p/python`. Actions are pinned by commit hash and dependencies by `uv.lock`.
 
-The vectors in `tests/vectors/` (`digests.json`, `merkle.json`, `proofs_valid.json`, `proofs_invalid.json`) were generated without the `seal` package, so they act as an independent reference. The Merkle vectors use the Certificate Transparency reference data, and the consistency proofs include its published reference proofs.
+The vectors in `tests/vectors/` (`digests.json`, `merkle.json`, `proofs_valid.json`, `proofs_invalid.json`) were generated without the `seal` package, so they act as an independent reference. The Merkle vectors use the Certificate Transparency reference data, and the consistency proofs include its published reference proofs. `tests/vectors/generate_consistency.py`, a second implementation that does not import seal, regenerates the consistency vectors.
 
 ## License
 

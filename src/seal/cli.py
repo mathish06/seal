@@ -12,7 +12,6 @@ import sqlite3
 import sys
 import tempfile
 from collections.abc import Iterator
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -25,7 +24,7 @@ from seal.core.errors import FileMismatchError, InvalidProofError, SealError
 from seal.core.merkle import leaf_hash
 from seal.core.proof import LogEntry, Proof, TreeHead
 from seal.core.sealing import build_proof, verify_proof
-from seal.log.errors import LogError
+from seal.log.errors import InconsistentLogError, LogError
 from seal.log_commands import LogPath, default_log_path, log_app, open_log
 
 CHUNK_SIZE = 1024 * 1024
@@ -119,19 +118,25 @@ def verify_file(
 
 
 def _append(log_path: Path | None, leaf: bytes) -> LogEntry:
-    sealed_at = datetime.now(UTC).replace(microsecond=0)
     with open_log(log_path, create=True) as log:
         try:
-            return log.append(leaf, sealed_at)
-        except (LogError, sqlite3.Error):
+            return log.append(leaf)
+        except LogError as error:
+            fail(f"cannot add the file to the log: {error}")
+        except sqlite3.Error:
             fail("cannot add the file to the log")
 
 
 def _trusted_head(log_path: Path, proof: Proof) -> TreeHead:
-    """Read, from a log the user trusts, the tree head the proof claims to belong to."""
+    """Read, from a log the user trusts, the tree head the proof claims to belong to.
+
+    The head is recomputed from the leaves of the log: a rewritten row is not trusted.
+    """
     with open_log(log_path, create=False) as log:
         try:
-            head = log.head(proof.log.tree_head.tree_size)
+            head = log.trusted_head(proof.log.tree_head.tree_size)
+        except InconsistentLogError as error:
+            fail(f"THE LOG WAS REWRITTEN: {error}. Nothing can be verified against it.")
         except (LogError, sqlite3.Error):
             fail("cannot read the log")
     if head is None:

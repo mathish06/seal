@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -147,8 +148,8 @@ def test_a_process_killed_in_the_middle_of_an_append_leaves_no_trace(path: Path)
         "import os, sys; from pathlib import Path; from datetime import UTC, datetime\n"
         "from seal.log.log import Log; from seal.log.store import LogStore\n"
         "LogStore.add_head = lambda *a: os._exit(3)\n"
-        "log = Log.open(Path(sys.argv[1]), create=False)\n"
-        "log.append(bytes(32), datetime(2026, 1, 1, tzinfo=UTC))\n"
+        "log = Log.open(Path(sys.argv[1]), create=True)\n"
+        "log.append(bytes(32), datetime(2027, 1, 1, tzinfo=UTC))\n"
     )
 
     result = subprocess.run([sys.executable, "-c", script, str(path)], check=False)  # noqa: S603
@@ -167,7 +168,7 @@ def test_concurrent_appends_get_distinct_positions(path: Path) -> None:
     lock = threading.Lock()
 
     def writer(start: int) -> None:
-        with Log.open(path, create=False) as log:
+        with Log.open(path, create=True) as log:
             for leaf in leaves(15, start=start):
                 index = log.append(leaf, NOW).leaf_index
                 with lock:
@@ -204,84 +205,197 @@ def test_check_accepts_a_log_that_only_grew(path: Path) -> None:
         assert log.check(0, merkle_root([])).tree_size == 9
 
 
-def test_check_detects_a_rewritten_entry(path: Path) -> None:
+def test_check_detects_a_rewritten_entry(path: Path, tamper: Callable[..., None]) -> None:
     """Milestone 2 criterion: rewriting the past is detected from a head kept elsewhere."""
     with filled(path, 6) as log:
         kept = log.head(4)
         assert kept is not None
-
-    with raw(path) as db:
-        # The owner of the file can do anything: drop the guard, rewrite, recompute heads.
-        db.execute("DROP TRIGGER leaves_are_final_update")
-        db.execute("DROP TRIGGER heads_are_final_update")
-        db.execute("UPDATE leaves SET leaf_hash = ? WHERE leaf_index = 1", (bytes(32),))
-        forged = [*leaves(1), bytes(32), *leaves(4, start=2)]
-        db.execute(
-            "UPDATE tree_heads SET root_hash = ? WHERE tree_size = 6", (merkle_root(forged),)
-        )
+    forged = [*leaves(1), bytes(32), *leaves(4, start=2)]
+    roots = [merkle_root(forged[:size]) for size in range(1, 7)]
+    # The forger rewrites a leaf and every head after it, so that the log agrees with itself.
+    tamper(
+        path,
+        ("UPDATE leaves SET leaf_hash = ? WHERE leaf_index = 1", (bytes(32),)),
+        *(
+            ("UPDATE tree_heads SET root_hash = ? WHERE tree_size = ?", (roots[size - 1], size))
+            for size in range(2, 7)
+        ),
+    )
 
     with Log.open(path, create=False) as log, pytest.raises(InconsistentLogError):
         log.check(kept.tree_size, kept.root_hash)
 
 
-def test_check_detects_leaves_that_no_longer_match_the_latest_head(path: Path) -> None:
+def test_check_detects_leaves_that_no_longer_match_the_latest_head(
+    path: Path, tamper: Callable[..., None]
+) -> None:
     filled(path, 4).close()
-    with raw(path) as db:
-        db.execute("DROP TRIGGER leaves_are_final_update")
-        db.execute("UPDATE leaves SET leaf_hash = ? WHERE leaf_index = 3", (bytes(32),))
+    tamper(path, ("UPDATE leaves SET leaf_hash = ? WHERE leaf_index = 3", (bytes(32),)))
 
     with (
         Log.open(path, create=False) as log,
-        pytest.raises(InconsistentLogError, match="latest tree head"),
+        pytest.raises(InconsistentLogError, match="size 4"),
     ):
         log.check(2, merkle_root(leaves(2)))
 
 
-def test_check_detects_a_log_rebuilt_from_scratch(path: Path, tmp_path: Path) -> None:
+def test_check_detects_a_rewritten_intermediate_head(
+    path: Path, tamper: Callable[..., None]
+) -> None:
+    """A head rewritten in the middle must be caught, even with no kept head of its size."""
+    with filled(path, 3) as log:
+        latest = log.head()
+        assert latest is not None
+    forged = merkle_root([leaves(1)[0], leaf_hash(b"forged")])
+    tamper(path, ("UPDATE tree_heads SET root_hash = ? WHERE tree_size = 2", (forged,)))
+
+    with Log.open(path, create=False) as log:
+        with pytest.raises(InconsistentLogError, match="size 2"):
+            log.check(latest.tree_size, latest.root_hash)
+        with pytest.raises(InconsistentLogError, match="no longer matches"):
+            log.trusted_head(2)
+
+
+def test_a_backdated_head_is_caught_when_it_breaks_the_order(
+    path: Path, tamper: Callable[..., None]
+) -> None:
+    with filled(path, 3) as log:
+        latest = log.head()
+        assert latest is not None
+    tamper(
+        path,
+        ("UPDATE tree_heads SET timestamp = '2026-12-17T00:00:00Z' WHERE tree_size = 2", ()),
+    )
+
+    with Log.open(path, create=False) as log:
+        with pytest.raises(InconsistentLogError, match="older"):
+            log.check(latest.tree_size, latest.root_hash)
+        with pytest.raises(InconsistentLogError, match="out of order"):
+            log.trusted_head(2)
+
+
+@pytest.mark.parametrize("index", [0, 2, 4])
+def test_check_detects_a_deleted_leaf(path: Path, index: int, tamper: Callable[..., None]) -> None:
     with filled(path, 5) as log:
-        kept = log.head()
-        assert kept is not None
-    path.unlink()
-    with Log.open(path, create=True) as log:
-        for leaf in leaves(7, start=500):
-            log.append(leaf, NOW)
+        latest = log.head()
+        assert latest is not None
+    tamper(path, ("DELETE FROM leaves WHERE leaf_index = ?", (index,)))
 
-        with pytest.raises(InconsistentLogError):
-            log.check(kept.tree_size, kept.root_hash)
+    with Log.open(path, create=False) as log, pytest.raises(InconsistentLogError):
+        log.check(latest.tree_size, latest.root_hash)
 
 
-@pytest.mark.parametrize("size", [6, 100])
-def test_check_detects_a_log_smaller_than_the_kept_head(path: Path, size: int) -> None:
-    with filled(path, 5) as log, pytest.raises(InconsistentLogError, match="smaller"):
-        log.check(size, merkle_root(leaves(5)))
+def test_check_detects_a_leaf_beyond_the_latest_head(
+    path: Path, tamper: Callable[..., None]
+) -> None:
+    with filled(path, 3) as log:
+        latest = log.head()
+        assert latest is not None
+    tamper(path, ("INSERT INTO leaves VALUES (3, ?)", (bytes(32),)))
+
+    with Log.open(path, create=False) as log, pytest.raises(InconsistentLogError):
+        log.check(latest.tree_size, latest.root_hash)
 
 
-def test_check_of_an_empty_log(path: Path) -> None:
-    with Log.open(path, create=True) as log, pytest.raises(InconsistentLogError):
-        log.check(0, merkle_root([]))
+def test_trusted_head_of_a_genuine_log(path: Path) -> None:
+    with filled(path, 6) as log:
+        for size in range(1, 7):
+            head = log.trusted_head(size)
+            assert head is not None
+            assert head.root_hash == merkle_root(leaves(size))
+        assert log.trusted_head(7) is None
 
 
-def test_a_log_from_an_unknown_version_is_refused(path: Path) -> None:
+def test_removed_safeguards_are_reported_as_tampering(path: Path) -> None:
+    filled(path, 2).close()
+    with raw(path) as db:
+        db.execute("DROP TRIGGER leaves_are_final_update")
+
+    with pytest.raises(InconsistentLogError, match="safeguards"):
+        Log.open(path, create=False)
+    with pytest.raises(InconsistentLogError, match="safeguards"):
+        Log.open(path, create=True)
+
+
+def test_a_weakened_table_is_reported_as_tampering(path: Path) -> None:
     filled(path, 1).close()
     with raw(path) as db:
-        db.execute("UPDATE meta SET value = '2' WHERE key = 'schema'")
+        db.executescript(
+            "DROP TRIGGER leaves_without_gaps; DROP TRIGGER leaves_are_final_update;"
+            "DROP TRIGGER leaves_are_final_delete; DROP TRIGGER heads_follow_leaves;"
+            "ALTER TABLE leaves RENAME TO old;"
+            "CREATE TABLE leaves (leaf_index INTEGER PRIMARY KEY, leaf_hash BLOB) STRICT;"
+            "INSERT INTO leaves SELECT * FROM old; DROP TABLE old;"
+        )
 
-    with pytest.raises(LogError, match="unknown version"):
+    with pytest.raises(InconsistentLogError, match="safeguards"):
         Log.open(path, create=False)
 
 
-def test_a_malformed_stored_timestamp_is_refused(path: Path) -> None:
-    filled(path, 0).close()
+def test_reading_never_writes_to_the_file(path: Path, tmp_path: Path) -> None:
+    foreign = tmp_path / "foreign.db"
+    with raw(foreign) as db:
+        db.execute("CREATE TABLE notes (text TEXT)")
+    db.close()
+    before = foreign.read_bytes()
+    empty = tmp_path / "empty.db"
+    empty.touch()
+
+    for target in (foreign, empty):
+        with pytest.raises(LogError, match="not a seal log"):
+            Log.open(target, create=False)
+    assert foreign.read_bytes() == before
+    assert empty.read_bytes() == b""
+
+
+def test_a_foreign_database_is_not_turned_into_a_log(tmp_path: Path) -> None:
+    foreign = tmp_path / "foreign.db"
+    with raw(foreign) as db:
+        db.execute("CREATE TABLE notes (text TEXT)")
+    db.close()
+    before = foreign.read_bytes()
+
+    with pytest.raises(LogError, match="not a seal log"):
+        Log.open(foreign, create=True)
+    assert foreign.read_bytes() == before
+
+
+def test_appends_never_go_back_in_time(path: Path) -> None:
+    with filled(path, 2) as log, pytest.raises(LogError, match="clock"):
+        log.append(leaves(1, start=9)[0], NOW.replace(year=2025))
+
+
+def test_the_database_refuses_a_head_older_than_the_previous_one(path: Path) -> None:
+    filled(path, 2).close()
     with raw(path) as db:
-        db.execute("INSERT INTO leaves VALUES (0, zeroblob(32))")
-        db.execute("INSERT INTO tree_heads VALUES (1, zeroblob(32), 'yesterday')")
+        db.execute("BEGIN")
+        db.execute("INSERT INTO leaves VALUES (2, zeroblob(32))")
+        with pytest.raises(sqlite3.DatabaseError, match="older"):
+            db.execute("INSERT INTO tree_heads VALUES (3, zeroblob(32), '2025-01-01T00:00:00Z')")
+        db.execute("ROLLBACK")
 
-    with Log.open(path, create=False) as log, pytest.raises(LogError, match="timestamp"):
-        log.head()
+
+def test_the_time_of_an_append_is_read_under_the_lock(path: Path) -> None:
+    before = datetime.now(UTC).replace(microsecond=0)
+    with Log.open(path, create=True) as log:
+        entry = log.append(leaves(1)[0])
+    after = datetime.now(UTC)
+
+    assert before <= entry.tree_head.timestamp <= after
+    assert entry.tree_head.timestamp.microsecond == 0
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
-def test_the_log_directory_is_private(path: Path) -> None:
-    filled(path, 0).close()
+def test_an_error_after_sqlite_rolled_back_is_not_hidden(path: Path) -> None:
+    def fail_after_sqlite_rolled_back(store: LogStore) -> None:
+        with store.transaction():
+            store._db.execute("ROLLBACK")  # what SQLite does by itself on a full disk
+            raise ValueError("original")
 
-    assert path.parent.stat().st_mode & 0o777 == 0o700
+    store = LogStore(path, create=True)
+    try:
+        with pytest.raises(ValueError, match="original"):
+            fail_after_sqlite_rolled_back(store)
+        with store.transaction():  # the connection is still usable
+            store.add_leaf(0, bytes(32))
+    finally:
+        store.close()

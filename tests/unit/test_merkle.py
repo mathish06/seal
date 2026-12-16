@@ -12,6 +12,7 @@ from seal.core.merkle import (
     leaf_hash,
     merkle_root,
     node_hash,
+    prefix_roots,
     split_point,
     verify_consistency,
     verify_inclusion,
@@ -306,14 +307,27 @@ def test_the_empty_tree_is_a_prefix_of_every_tree() -> None:
         verify_consistency(0, 0, empty_root, merkle_root(leaves), ())
 
 
-@pytest.mark.parametrize("extra", ["front", "back"])
-def test_consistency_rejects_a_path_of_the_wrong_length(extra: str) -> None:
+def test_a_consistency_path_one_element_too_long_is_rejected_as_such() -> None:
+    """RFC 9162 stops as soon as the path outlasts the tree, before comparing roots."""
     leaves = make_leaves(8)
     proof = consistency_path(leaves, 6)
     old_root, new_root = merkle_root(leaves[:6]), merkle_root(leaves)
-    longer = (proof[0], *proof) if extra == "front" else (*proof, proof[-1])
 
-    with pytest.raises(InvalidProofError):
-        verify_consistency(6, 8, old_root, new_root, longer)
-    with pytest.raises(InvalidProofError):
+    with pytest.raises(InvalidProofError, match="too long"):
+        verify_consistency(6, 8, old_root, new_root, (*proof, proof[-1]))
+
+
+def test_a_consistency_path_one_element_too_short_is_rejected_as_such() -> None:
+    leaves = make_leaves(8)
+    proof = consistency_path(leaves, 6)
+    old_root, new_root = merkle_root(leaves[:6]), merkle_root(leaves)
+
+    with pytest.raises(InvalidProofError, match="too short"):
         verify_consistency(6, 8, old_root, new_root, proof[:-1])
+
+
+def test_prefix_roots_match_the_root_of_every_prefix() -> None:
+    leaves = make_leaves(70)
+
+    assert list(prefix_roots(leaves)) == [merkle_root(leaves[:n]) for n in range(1, 71)]
+    assert list(prefix_roots([])) == []

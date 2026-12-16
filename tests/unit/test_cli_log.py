@@ -3,16 +3,24 @@
 
 import re
 import sqlite3
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner, Result
 
 from seal.cli import app
-from seal.core.codec import decode_proof
+from seal.core.codec import decode_proof, encode_proof
+from seal.core.digests import hash_chunks
+from seal.core.merkle import leaf_hash, merkle_root
+from seal.core.proof import LogEntry
+from seal.core.sealing import build_proof
 from seal.log.log import Log
 
 runner = CliRunner()
+SALT = bytes(range(32))
+type Tamper = Callable[..., None]
 
 
 def run(*args: object) -> Result:
@@ -191,19 +199,68 @@ def test_log_check_accepts_a_log_that_only_grew(tmp_path: Path, three: list[Path
 
 
 def test_log_check_detects_a_rewritten_log(
-    tmp_path: Path, three: list[Path], private_log: Path
+    tmp_path: Path, three: list[Path], private_log: Path, tamper: Tamper
 ) -> None:
     """Milestone 2 criterion, end to end: a kept tree head exposes a rewritten entry."""
     kept = head_of(run("log", "head").output)
     seal(tmp_path, "later.txt", b"later")
-    with sqlite3.connect(private_log, isolation_level=None) as db:
-        db.execute("DROP TRIGGER leaves_are_final_update")
-        db.execute("UPDATE leaves SET leaf_hash = ? WHERE leaf_index = 0", (bytes(32),))
+    tamper(private_log, ("UPDATE leaves SET leaf_hash = ? WHERE leaf_index = 0", (bytes(32),)))
 
     result = run("log", "check", *kept)
 
     assert result.exit_code == 1
     assert "INCONSISTENT" in result.output
+
+
+def test_removed_safeguards_are_reported_as_tampering(three: list[Path], private_log: Path) -> None:
+    with sqlite3.connect(private_log, isolation_level=None) as db:
+        db.execute("DROP TRIGGER leaves_are_final_update")
+    db.close()
+
+    result = run("log", "head")
+
+    assert result.exit_code == 1
+    assert "TAMPERED" in result.output
+
+
+def test_a_deleted_entry_is_a_negative_verdict(
+    three: list[Path], private_log: Path, tamper: Tamper
+) -> None:
+    kept = head_of(run("log", "head").output)
+    tamper(private_log, ("DELETE FROM leaves WHERE leaf_index = 1", ()))
+
+    result = run("log", "check", *kept)
+
+    assert result.exit_code == 1
+    assert "INCONSISTENT" in result.output
+
+
+def test_a_forged_proof_against_a_rewritten_head_is_refused(
+    tmp_path: Path, three: list[Path], private_log: Path, tamper: Tamper
+) -> None:
+    """The forger rewrites head 2 so that it covers a file that was never sealed."""
+    leaf_a = decode_proof(three[0].with_name("piece-0.pdf.seal.json").read_bytes()).log.leaf_hash
+    stored = decode_proof(three[1].with_name("piece-1.pdf.seal.json").read_bytes())
+    forged_file = tmp_path / "forged.txt"
+    forged_file.write_bytes(b"never sealed")
+    digests = hash_chunks(SALT, [b"never sealed"])
+    forged_leaf = leaf_hash(digests.leaf_data())
+    forged_root = merkle_root([leaf_a, forged_leaf])
+    head = replace(stored.log.tree_head, root_hash=forged_root)
+    entry = LogEntry(1, forged_leaf, (leaf_a,), head)
+    proof_path = tmp_path / "forged.txt.seal.json"
+    proof_path.write_bytes(encode_proof(build_proof("forged.txt", SALT, digests, entry)))
+    latest = head_of(run("log", "head").output)
+    tamper(private_log, ("UPDATE tree_heads SET root_hash = ? WHERE tree_size = 2", (forged_root,)))
+
+    verified = run("verify", forged_file, "--log", private_log)
+    checked = run("log", "check", *latest)
+
+    assert verified.exit_code == 2
+    assert "VALID" not in verified.output.replace("INVALID", "")
+    assert "REWRITTEN" in verified.output
+    assert checked.exit_code == 1
+    assert "size 2" in checked.output
 
 
 def test_log_check_detects_a_replaced_log(

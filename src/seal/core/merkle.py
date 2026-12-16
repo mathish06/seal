@@ -3,7 +3,7 @@
 
 import hashlib
 import hmac
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 
 from seal.core.errors import InvalidProofError
 
@@ -43,6 +43,26 @@ def merkle_root(leaves: Sequence[bytes]) -> bytes:
         return leaves[0]
     split = split_point(len(leaves))
     return node_hash(merkle_root(leaves[:split]), merkle_root(leaves[split:]))
+
+
+def prefix_roots(leaves: Iterable[bytes]) -> Iterator[bytes]:
+    """Yield the root of the first 1, 2, 3... leaves, in one pass.
+
+    Equal to merkle_root(leaves[:n]) for every n, without recomputing each tree. It keeps
+    the roots of the full subtrees on the left, one per bit of n: the split rule of RFC 9162
+    puts the largest full subtree on the left, so the root folds them from the right.
+    """
+    full: list[tuple[int, bytes]] = []  # (number of leaves, root), largest first
+    for leaf in leaves:
+        size, root = 1, leaf
+        while full and full[-1][0] == size:
+            left_size, left = full.pop()
+            size, root = left_size + size, node_hash(left, root)
+        full.append((size, root))
+        result = full[-1][1]
+        for _, left in reversed(full[:-1]):
+            result = node_hash(left, result)
+        yield result
 
 
 def inclusion_path(leaves: Sequence[bytes], index: int) -> tuple[bytes, ...]:
