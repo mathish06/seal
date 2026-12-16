@@ -6,7 +6,7 @@ from datetime import datetime
 
 from seal.core.digests import FileDigests
 from seal.core.errors import FileMismatchError, InvalidProofError
-from seal.core.merkle import inclusion_path, leaf_hash, merkle_root, verify_inclusion
+from seal.core.merkle import leaf_hash, merkle_root, verify_inclusion
 from seal.core.proof import LogEntry, Proof, Subject, TreeHead
 
 
@@ -14,30 +14,41 @@ def seal_digests(filename: str, salt: bytes, digests: FileDigests, sealed_at: da
     """Return a proof backed by a local tree that holds this single file."""
     leaves = [leaf_hash(digests.leaf_data())]
     head = TreeHead(tree_size=len(leaves), root_hash=merkle_root(leaves), timestamp=sealed_at)
-    return Proof(
-        subject=Subject(filename=filename, salt=salt, digests=digests),
-        log=LogEntry(
-            leaf_index=0,
-            leaf_hash=leaves[0],
-            inclusion_path=inclusion_path(leaves, 0),
-            tree_head=head,
-        ),
+    return build_proof(filename, salt, digests, LogEntry(0, leaves[0], (), head))
+
+
+def build_proof(filename: str, salt: bytes, digests: FileDigests, entry: LogEntry) -> Proof:
+    """Assemble a proof from a log entry, after checking that the entry is this file's.
+
+    A log entry that does not match the digests, or whose path does not lead to its root,
+    would give a proof that can never verify: better to fail now than at verification.
+    """
+    if not hmac.compare_digest(leaf_hash(digests.leaf_data()), entry.leaf_hash):
+        raise InvalidProofError("the log entry does not belong to this file")
+    head = entry.tree_head
+    verify_inclusion(
+        entry.leaf_hash, entry.leaf_index, head.tree_size, entry.inclusion_path, head.root_hash
     )
+    return Proof(subject=Subject(filename=filename, salt=salt, digests=digests), log=entry)
 
 
-def verify_proof(proof: Proof, digests: FileDigests) -> None:
+def verify_proof(proof: Proof, digests: FileDigests, trusted_head: TreeHead | None = None) -> None:
     """Raise unless the proof is coherent and describes the file behind these digests.
 
     The digests must come from the file itself, hashed with the salt of the proof.
     Failure is an exception and not a return value, so that it cannot be ignored.
 
-    The filename and the timestamp are not authenticated: nothing here covers them.
+    An inclusion path does not bind the tree size, and no signature vouches for it yet.
+    Without a trusted tree head, only the single-entry tree of seal_digests is accepted.
+    With one, read from a log the verifier trusts, the proof must name that exact head.
+    The filename is never authenticated; the timestamp only by a trusted head.
     """
     log, head = proof.log, proof.log.tree_head
-    # An inclusion path does not bind the tree size, and no signature vouches for it yet.
-    # Until then, only the tree that seal_digests builds is accepted.
-    if head.tree_size != 1 or log.leaf_index != 0:
-        raise InvalidProofError("only single-entry logs can be verified yet")
+    if trusted_head is None:
+        if head.tree_size != 1 or log.leaf_index != 0:
+            raise InvalidProofError("a proof from a larger log needs a trusted tree head")
+    else:
+        _check_trusted_head(head, trusted_head)
     expected_leaf = leaf_hash(proof.subject.digests.leaf_data())
     if not hmac.compare_digest(expected_leaf, log.leaf_hash):
         raise InvalidProofError("leaf_hash does not match the digests of the proof")
@@ -45,6 +56,14 @@ def verify_proof(proof: Proof, digests: FileDigests) -> None:
         log.leaf_hash, log.leaf_index, head.tree_size, log.inclusion_path, head.root_hash
     )
     _check_file(proof.subject.digests, digests)
+
+
+def _check_trusted_head(head: TreeHead, trusted: TreeHead) -> None:
+    same_root = hmac.compare_digest(head.root_hash, trusted.root_hash)
+    if head.tree_size != trusted.tree_size or not same_root:
+        raise InvalidProofError("the tree head of the proof is not the trusted one")
+    if head.timestamp != trusted.timestamp:
+        raise InvalidProofError("the timestamp of the proof is not the trusted one")
 
 
 def _check_file(expected: FileDigests, actual: FileDigests) -> None:
