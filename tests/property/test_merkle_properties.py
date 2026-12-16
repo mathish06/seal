@@ -6,7 +6,14 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from seal.core.errors import InvalidProofError
-from seal.core.merkle import inclusion_path, leaf_hash, merkle_root, verify_inclusion
+from seal.core.merkle import (
+    consistency_path,
+    inclusion_path,
+    leaf_hash,
+    merkle_root,
+    verify_consistency,
+    verify_inclusion,
+)
 
 LEAVES = [leaf_hash(index.to_bytes(4, "big")) for index in range(1000)]
 
@@ -15,6 +22,11 @@ positions = st.integers(min_value=1, max_value=1000).flatmap(
     lambda size: st.tuples(st.integers(min_value=0, max_value=size - 1), st.just(size))
 )
 bits = st.integers(min_value=0, max_value=255)
+
+# (old size, new size) with 0 <= old size <= new size <= 200
+size_pairs = st.integers(min_value=0, max_value=200).flatmap(
+    lambda new: st.tuples(st.integers(min_value=0, max_value=new), st.just(new))
+)
 
 
 def flip(value: bytes, bit: int) -> bytes:
@@ -76,3 +88,52 @@ def test_root_depends_only_on_the_leaves_and_their_order(data: list[bytes]) -> N
     assert root == merkle_root(tuple(leaf_hash(item) for item in data))
     if data != data[::-1]:
         assert root != merkle_root([leaf_hash(item) for item in reversed(data)])
+
+
+@given(sizes=size_pairs)
+def test_every_prefix_is_consistent(sizes: tuple[int, int]) -> None:
+    old_size, new_size = sizes
+    leaves = LEAVES[:new_size]
+
+    proof = consistency_path(leaves, old_size)
+
+    assert len(proof) <= 2 * max(new_size - 1, 1).bit_length()
+    verify_consistency(
+        old_size, new_size, merkle_root(LEAVES[:old_size]), merkle_root(leaves), proof
+    )
+
+
+@given(sizes=size_pairs, bit=bits, target=st.sampled_from(["old", "new", "path"]))
+def test_a_flipped_consistency_bit_is_rejected(
+    sizes: tuple[int, int], bit: int, target: str
+) -> None:
+    old_size, new_size = sizes
+    leaves = LEAVES[:new_size]
+    proof = consistency_path(leaves, old_size)
+    old_root, new_root = merkle_root(LEAVES[:old_size]), merkle_root(leaves)
+    if target == "new" and old_size == 0 < new_size:
+        return  # every tree extends the empty tree: its proof says nothing of the new root
+    if target == "old":
+        old_root = flip(old_root, bit)
+    elif target == "new":
+        new_root = flip(new_root, bit)
+    elif proof:
+        proof = (flip(proof[0], bit), *proof[1:])
+    else:
+        return  # an empty proof has no bit to flip
+
+    with pytest.raises(InvalidProofError):
+        verify_consistency(old_size, new_size, old_root, new_root, proof)
+
+
+@given(sizes=size_pairs, other=st.integers(min_value=0, max_value=200))
+def test_a_consistency_proof_is_valid_for_one_old_size_only(
+    sizes: tuple[int, int], other: int
+) -> None:
+    old_size, new_size = sizes
+    leaves = LEAVES[:new_size]
+    proof = consistency_path(leaves, old_size)
+    if other > new_size or consistency_path(leaves, other) == proof:
+        return  # the empty proof is shared by the empty tree and the whole tree
+    with pytest.raises(InvalidProofError):
+        verify_consistency(other, new_size, merkle_root(LEAVES[:other]), merkle_root(leaves), proof)

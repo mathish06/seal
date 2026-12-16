@@ -92,3 +92,89 @@ def _root_from_path(leaf: bytes, index: int, tree_size: int, path: Sequence[byte
     if sn != 0:
         raise InvalidProofError("the inclusion path is too short")
     return current
+
+
+def consistency_path(leaves: Sequence[bytes], old_size: int) -> tuple[bytes, ...]:
+    """Return the proof that the first old_size leaves are a prefix of these leaves.
+
+    RFC 9162 section 2.1.4.1. With it, anyone who kept an old root can check that the log
+    only grew since: no entry was changed, removed or reordered.
+    """
+    if not 0 <= old_size <= len(leaves):
+        raise ValueError("old size must be between 0 and the size of the tree")
+    if old_size in {0, len(leaves)}:
+        return ()  # an empty tree is a prefix of every tree, and a tree is its own prefix
+    return _subproof(old_size, leaves, complete=True)
+
+
+def _subproof(old_size: int, leaves: Sequence[bytes], *, complete: bool) -> tuple[bytes, ...]:
+    """SUBPROOF of RFC 9162. `complete` is true while the old tree is a whole subtree here."""
+    if old_size == len(leaves):
+        # The verifier already knows the old root when the old tree is this whole subtree.
+        return () if complete else (merkle_root(leaves),)
+    split = split_point(len(leaves))
+    left, right = leaves[:split], leaves[split:]
+    if old_size <= split:
+        return (*_subproof(old_size, left, complete=complete), merkle_root(right))
+    return (*_subproof(old_size - split, right, complete=False), merkle_root(left))
+
+
+def verify_consistency(
+    old_size: int, new_size: int, old_root: bytes, new_root: bytes, path: Sequence[bytes]
+) -> None:
+    """Raise InvalidProofError unless the tree of old_size leaves is a prefix of the new one."""
+    if any(len(value) != HASH_SIZE for value in (old_root, new_root, *path)):
+        raise InvalidProofError(f"every hash of the consistency proof must be {HASH_SIZE} bytes")
+    if not 0 <= old_size <= new_size:
+        raise InvalidProofError("the old tree cannot be larger than the new one")
+    if old_size in {0, new_size}:
+        _check_trivial_consistency(old_size, new_size, old_root, new_root, path)
+        return
+    if not path:
+        raise InvalidProofError("the consistency proof is empty")
+    old_computed, new_computed = _roots_from_consistency(old_size, new_size, old_root, path)
+    same_old = hmac.compare_digest(old_computed, old_root)
+    same_new = hmac.compare_digest(new_computed, new_root)
+    if not (same_old and same_new):
+        raise InvalidProofError("the consistency proof does not link the two roots")
+
+
+def _check_trivial_consistency(
+    old_size: int, new_size: int, old_root: bytes, new_root: bytes, path: Sequence[bytes]
+) -> None:
+    """Cases with nothing to prove: the old tree is empty, or it is the new tree itself.
+
+    From an empty old tree, nothing can be said about the new root: every tree extends it.
+    """
+    if path:
+        raise InvalidProofError("this consistency proof must be empty")
+    if old_size == 0 and not hmac.compare_digest(old_root, merkle_root(())):
+        raise InvalidProofError("the old root does not match the empty tree")
+    if old_size == new_size and not hmac.compare_digest(old_root, new_root):
+        raise InvalidProofError("the old root does not match the new root")
+
+
+def _roots_from_consistency(
+    old_size: int, new_size: int, old_root: bytes, path: Sequence[bytes]
+) -> tuple[bytes, bytes]:
+    """Rebuild both roots from the proof: RFC 9162 section 2.1.4.2, same variable names."""
+    if old_size & (old_size - 1) == 0:
+        # A power of two is a whole subtree: the proof leaves out its root, known already.
+        path = (old_root, *path)
+    fn, sn = old_size - 1, new_size - 1
+    while fn & 1:
+        fn, sn = fn >> 1, sn >> 1
+    fr = sr = path[0]
+    for c in path[1:]:
+        if sn == 0:
+            raise InvalidProofError("the consistency proof is too long")
+        if fn & 1 or fn == sn:
+            fr, sr = node_hash(c, fr), node_hash(c, sr)
+            while fn and not fn & 1:
+                fn, sn = fn >> 1, sn >> 1
+        else:
+            sr = node_hash(sr, c)
+        fn, sn = fn >> 1, sn >> 1
+    if sn != 0:
+        raise InvalidProofError("the consistency proof is too short")
+    return fr, sr
