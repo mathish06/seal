@@ -414,3 +414,84 @@ def test_log_head_audits_before_offering_a_head_to_keep(
 
     assert result.exit_code == 1
     assert "root_hash" not in result.output
+
+
+def test_sealing_never_extends_a_log_that_contradicts_itself(
+    tmp_path: Path, three: list[Path], private_log: Path, tamper: Tamper
+) -> None:
+    tamper(private_log, ("UPDATE leaves SET leaf_hash = zeroblob(32) WHERE leaf_index = 0", ()))
+    path = tmp_path / "late.txt"
+    path.write_bytes(b"late")
+
+    result = run("file", path)
+
+    assert result.exit_code == 1
+    assert "Nothing was sealed" in result.output
+    assert not path.with_name("late.txt.seal.json").exists()
+
+
+def corrupt_schema(log: Path) -> None:
+    """Flip one byte of the stored schema into invalid UTF-8, as bit rot could."""
+    data = bytearray(log.read_bytes())
+    data[data.index(b"leaf_index >= 0") + 3] = 0xE1
+    log.write_bytes(bytes(data))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [("log", "head"), ("log", "check", "1", "0" * 64), ("file", "{new}"), ("verify", "{old}")],
+    ids=["head", "check", "file", "verify"],
+)
+def test_a_corrupted_log_is_a_clean_error(
+    tmp_path: Path, three: list[Path], private_log: Path, command: tuple[str, ...]
+) -> None:
+    corrupt_schema(private_log)
+    new = tmp_path / "new.txt"
+    new.write_bytes(b"new")
+    names = {"{new}": str(new), "{old}": str(three[1])}
+    args = [names.get(arg, arg) for arg in command]
+    if command[0] == "verify":
+        args += ["--log", str(private_log)]
+
+    result = run(*args)
+
+    assert result.exit_code == 2
+    assert "not a seal log" in result.output
+    assert "internal error" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("command", "method"),
+    [(("log", "head"), "audited_head"), (("log", "check", "0", "{empty}"), "check")],
+)
+def test_a_database_failure_while_reading_is_an_error(
+    three: list[Path], monkeypatch: pytest.MonkeyPatch, command: tuple[str, ...], method: str
+) -> None:
+    def broken(*_args: object) -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(Log, method, broken)
+    args = [merkle_root([]).hex() if arg == "{empty}" else arg for arg in command]
+
+    result = run(*args)
+
+    assert result.exit_code == 2
+    assert "cannot read the log" in result.output
+    assert "disk I/O" not in result.output
+
+
+def test_a_database_failure_while_sealing_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: object) -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(Log, "append", broken)
+    path = tmp_path / "a.txt"
+    path.write_bytes(b"a")
+
+    result = run("file", path)
+
+    assert result.exit_code == 2
+    assert "cannot add the file to the log" in result.output
+    assert not path.with_name("a.txt.seal.json").exists()

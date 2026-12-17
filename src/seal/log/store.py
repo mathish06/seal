@@ -90,6 +90,9 @@ class LogStore:
             self._check_schema()
         except sqlite3.DatabaseError as error:
             raise LogError(_describe(error)) from None
+        except UnicodeDecodeError:
+            # A corrupted schema can make SQLite's own error message invalid UTF-8.
+            raise LogError("this file is not a seal log") from None
         # FULL: a transaction reported as committed survives a power cut.
         self._db.execute("PRAGMA synchronous = FULL")
         if not create:
@@ -185,16 +188,21 @@ class LogStore:
 
     def leaf_hashes(self, count: int) -> list[bytes]:
         """Return the first `count` leaf hashes, in log order."""
+        # seal only writes 32-byte blobs; anything else was planted with the schema loosened.
+        # Checked in SQL first, so that a planted huge value is never loaded.
+        (planted,) = self._db.execute(
+            "SELECT count(*) FROM leaves "
+            "WHERE typeof(leaf_hash) != 'blob' OR length(leaf_hash) != ?",
+            (HASH_SIZE,),
+        ).fetchone()
+        if planted:
+            raise InconsistentLogError("the log holds a leaf that seal never wrote")
         rows = self._db.execute(
             "SELECT leaf_hash FROM leaves WHERE leaf_index < ? ORDER BY leaf_index", (count,)
         ).fetchall()
         if len(rows) != count:
             raise LogError("the log has fewer entries than requested")
-        hashes = [row[0] for row in rows]
-        # seal only writes 32-byte blobs; anything else was planted with the schema loosened.
-        if not all(isinstance(value, bytes) and len(value) == HASH_SIZE for value in hashes):
-            raise InconsistentLogError("the log holds a leaf that seal never wrote")
-        return hashes
+        return [row[0] for row in rows]
 
     def add_leaf(self, index: int, leaf_hash: bytes) -> None:
         self._db.execute(

@@ -39,14 +39,14 @@ def default_log_path() -> Path:
 
 
 def open_log(path: Path | None, *, create: bool) -> Log:
-    """Open the log, or end with code 2 and a message that names the problem."""
+    """Open the log, or end with a message: code 1 if it was tampered with, else code 2."""
     try:
         return Log.open(path or default_log_path(), create=create)
     except InconsistentLogError as error:
         fail(f"THE LOG WAS TAMPERED WITH: {error}.", EXIT_FAILED)
     except LogError as error:
         fail(f"cannot use the log: {error}")
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error, UnicodeError):
         fail("cannot use the log: the file cannot be opened as a seal log")
 
 
@@ -58,7 +58,7 @@ def log_head(log_path: LogPath = None) -> None:
             head = log.audited_head()
         except InconsistentLogError as error:
             fail(f"THE LOG WAS TAMPERED WITH: {error}. Do not keep this tree head.", EXIT_FAILED)
-        except (LogError, sqlite3.Error):
+        except (LogError, sqlite3.Error, UnicodeError):
             fail("cannot read the log")
     if head is None:
         say("The log is empty.")
@@ -88,7 +88,7 @@ def log_check(
             fail(f"INCONSISTENT: {error}. The log was rewritten or replaced.", EXIT_FAILED)
         except LogError as error:
             fail(f"cannot read the log: {error}")
-        except sqlite3.Error:
+        except (sqlite3.Error, UnicodeError):
             fail("cannot read the log")
     if current is None:
         say("CONSISTENT: the log is empty, and so was the tree head you kept.")

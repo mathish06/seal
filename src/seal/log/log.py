@@ -45,13 +45,17 @@ class Log:
         with self._store.transaction():
             moment = timestamp or self._clock()
             previous = self._store.latest_head()
+            # Never extend a log that contradicts itself: the proof would name a head that
+            # verify --log then rejects. Append already reads every leaf, so this costs little.
+            leaves = self._audited_leaves(previous) if previous else self._no_leaves()
             if previous is not None and moment < previous.timestamp:
-                raise LogError("the clock is earlier than the latest tree head")
-            index = self._store.size()
-            if self._store.leaf_count() != index:
-                raise InconsistentLogError("leaves were removed from or added to the log")
+                raise LogError(
+                    "the latest tree head is dated after this computer's clock: the clock is "
+                    "wrong, or the log was tampered with"
+                )
+            index = len(leaves)
             self._store.add_leaf(index, leaf_hash)
-            leaves = self._store.leaf_hashes(index + 1)
+            leaves.append(leaf_hash)
             head = TreeHead(tree_size=index + 1, root_hash=merkle_root(leaves), timestamp=moment)
             self._store.add_head(head)
             if not _same_head(self._store.head(head.tree_size), head):
@@ -79,8 +83,7 @@ class Log:
         with self._store.snapshot():
             current = self._store.latest_head()
             if current is None:
-                if self._store.leaf_count():
-                    raise InconsistentLogError("the log has leaves but no tree head")
+                self._no_leaves()
                 return None
             self._audited_leaves(current)
             return current
@@ -96,8 +99,7 @@ class Log:
         with self._store.snapshot():
             current = self._store.latest_head()
             if current is None:
-                if self._store.leaf_count():
-                    raise InconsistentLogError("the log has leaves but no tree head")
+                self._no_leaves()
                 return None
             # Audit before anything else: a proof naming a deleted latest head must be
             # reported as a rewritten log, not as a proof from somewhere else.
@@ -125,8 +127,7 @@ class Log:
     def _check(self, old_size: int, old_root: bytes) -> TreeHead | None:
         current = self._store.latest_head()
         if current is None:
-            if self._store.leaf_count():
-                raise InconsistentLogError("the log has leaves but no tree head")
+            self._no_leaves()
             # An empty log extends the empty tree, and nothing else.
             if old_size != 0:
                 raise InconsistentLogError("the log is smaller than the tree head you kept")
@@ -147,6 +148,12 @@ class Log:
         except InvalidProofError:
             raise InconsistentLogError("the log no longer extends the tree head you kept") from None
         return current
+
+    def _no_leaves(self) -> list[bytes]:
+        """An empty log must hold no leaf at all."""
+        if self._store.leaf_count():
+            raise InconsistentLogError("the log has leaves but no tree head")
+        return []
 
     def _audited_leaves(self, current: TreeHead) -> list[bytes]:
         """Return the leaves after checking every stored head against them, in one pass.

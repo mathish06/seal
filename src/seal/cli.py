@@ -129,7 +129,7 @@ def _append(log_path: Path | None, leaf: bytes) -> LogEntry:
             fail(f"THE LOG WAS TAMPERED WITH: {error}. Nothing was sealed.", EXIT_FAILED)
         except LogError as error:
             fail(f"cannot add the file to the log: {error}")
-        except sqlite3.Error:
+        except (sqlite3.Error, UnicodeError):
             fail("cannot add the file to the log")
 
 
@@ -146,7 +146,7 @@ def _trusted_head(log_path: Path, proof: Proof) -> TreeHead:
                 f"THE LOG WAS REWRITTEN: {error}. Nothing can be verified against it.",
                 EXIT_FAILED,
             )
-        except (LogError, sqlite3.Error):
+        except (LogError, sqlite3.Error, UnicodeError):
             fail("cannot read the log")
     if head is None:
         raise InvalidProofError("this proof does not come from this log")

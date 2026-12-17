@@ -7,7 +7,8 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,9 +20,10 @@ from seal.core.merkle import (
     verify_consistency,
     verify_inclusion,
 )
+from seal.core.proof import TreeHead
 from seal.log import store as store_module
 from seal.log.errors import InconsistentLogError, LogError
-from seal.log.log import Log
+from seal.log.log import Log, _same_head
 from seal.log.store import _SCHEMA, LogStore, file_uri
 
 NOW = datetime(2026, 12, 16, 9, 30, tzinfo=UTC)
@@ -722,28 +724,67 @@ def test_the_log_directory_is_private(path: Path) -> None:
     assert path.parent.stat().st_mode & 0o777 == 0o700
 
 
-LOOSE_LEAVES = "CREATE TABLE leaves (leaf_index INTEGER PRIMARY KEY, leaf_hash ANY) STRICT"
+LOOSE = {
+    "leaves": "CREATE TABLE leaves (leaf_index INTEGER PRIMARY KEY, leaf_hash ANY) STRICT",
+    "tree_heads": (
+        "CREATE TABLE tree_heads (tree_size INTEGER PRIMARY KEY, root_hash ANY, timestamp ANY)"
+        " STRICT"
+    ),
+}
 
 
-def plant_leaf(path: Path, value: object) -> None:
-    """Loosen the leaves table, store a value seal never writes, then restore the schema."""
+def plant(path: Path, table: str, statement: str, value: object) -> None:
+    """Loosen a table, store a value seal never writes, then restore the schema.
+
+    Only an edit of the schema itself gets such a value past STRICT and the triggers.
+    """
     with raw(path) as db:
-        (original,) = db.execute("SELECT sql FROM sqlite_master WHERE name = 'leaves'").fetchone()
+        (original,) = db.execute(
+            "SELECT sql FROM sqlite_master WHERE name = ?", (table,)
+        ).fetchone()
         db.execute("PRAGMA writable_schema = ON")
-        db.execute("UPDATE sqlite_master SET sql = ? WHERE name = 'leaves'", (LOOSE_LEAVES,))
+        db.execute("UPDATE sqlite_master SET sql = ? WHERE name = ?", (LOOSE[table], table))
     db.close()
     with raw(path) as db:
-        db.execute("DROP TRIGGER leaves_are_final_update")
-        db.execute("UPDATE leaves SET leaf_hash = ? WHERE leaf_index = 1", (value,))
+        for (trigger,) in db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+        ).fetchall():
+            db.execute(f"DROP TRIGGER {trigger}")
+        db.execute(statement, (value,))
         db.execute("PRAGMA writable_schema = ON")
-        db.execute("UPDATE sqlite_master SET sql = ? WHERE name = 'leaves'", (original,))
+        db.execute("UPDATE sqlite_master SET sql = ? WHERE name = ?", (original, table))
     db.close()
     with raw(path) as db:
         db.executescript(_SCHEMA)
     db.close()
 
 
-@pytest.mark.parametrize("value", ["text", 3_000_000_000, 32], ids=["text", "huge int", "int"])
+def plant_leaf(path: Path, value: object) -> None:
+    plant(path, "leaves", "UPDATE leaves SET leaf_hash = ? WHERE leaf_index = 1", value)
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("root_hash", "x" * 32),
+        ("root_hash", 7),
+        ("timestamp", 7),
+        ("timestamp", b"2026-12-16T09:30:00Z"),
+    ],
+)
+def test_a_planted_head_value_is_tampering(path: Path, column: str, value: object) -> None:
+    filled(path, 2).close()
+    plant(path, "tree_heads", f"UPDATE tree_heads SET {column} = ? WHERE rowid = 1", value)  # noqa: S608
+
+    with Log.open(path, create=False) as log, pytest.raises(InconsistentLogError):
+        log.trusted_head(2)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["text", "x" * 32, 3_000_000_000, 32, b"\x00" * 33],
+    ids=["text", "32 characters", "huge int", "int", "33 bytes"],
+)
 def test_a_leaf_seal_never_writes_is_tampering(path: Path, value: object) -> None:
     filled(path, 3).close()
     plant_leaf(path, value)
@@ -786,3 +827,85 @@ def test_a_write_protected_log_can_still_be_read(path: Path) -> None:
             assert log.trusted_head(2) is not None
     finally:
         path.chmod(0o644)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE leaves SET leaf_hash = zeroblob(32) WHERE leaf_index = 0",
+        "INSERT INTO tree_heads VALUES (4, zeroblob(32), '2026-12-17T00:00:00Z')",
+    ],
+    ids=["rewritten leaf", "head ahead of the leaves"],
+)
+def test_an_append_never_extends_a_log_that_contradicts_itself(
+    path: Path, tamper: Callable[..., None], statement: str
+) -> None:
+    filled(path, 3).close()
+    tamper(path, (statement, ()))
+
+    with Log.open(path, create=True) as log, pytest.raises(InconsistentLogError):
+        log.append(leaves(1, start=9)[0], NOW + timedelta(days=2))
+    with raw(path) as db:
+        assert db.execute("SELECT count(*) FROM leaves").fetchone() == (3,)
+    db.close()
+
+
+def test_an_append_refuses_leaves_without_a_head(path: Path, tamper: Callable[..., None]) -> None:
+    filled(path, 1).close()
+    tamper(path, ("DELETE FROM tree_heads", ()))
+
+    with Log.open(path, create=True) as log, pytest.raises(InconsistentLogError, match="no tree"):
+        log.append(leaves(1, start=9)[0], NOW)
+
+
+def test_the_audited_head_refuses_leaves_without_a_head(
+    path: Path, tamper: Callable[..., None]
+) -> None:
+    filled(path, 1).close()
+    tamper(path, ("DELETE FROM tree_heads", ()))
+
+    with Log.open(path, create=False) as log, pytest.raises(InconsistentLogError, match="no tree"):
+        log.audited_head()
+
+
+def test_a_head_dated_in_the_future_blocks_appends_with_a_clear_message(path: Path) -> None:
+    filled(path, 1).close()
+
+    with Log.open(path, create=True) as log, pytest.raises(LogError, match="clock is wrong"):
+        log.append(leaves(1, start=9)[0], NOW - timedelta(days=400))
+
+
+def test_a_corrupted_schema_is_not_a_seal_log(path: Path) -> None:
+    """A flipped byte can make SQLite's own error message invalid UTF-8."""
+    filled(path, 1).close()
+    data = bytearray(path.read_bytes())
+    at = data.index(b"leaf_index >= 0")
+    data[at + 3] = 0xE1
+    path.write_bytes(bytes(data))
+
+    with pytest.raises(LogError, match="not a seal log"):
+        Log.open(path, create=False)
+
+
+def test_a_head_read_back_must_match_the_one_written(path: Path) -> None:
+    written = TreeHead(tree_size=1, root_hash=bytes(32), timestamp=NOW)
+
+    assert _same_head(written, written)
+    assert not _same_head(None, written)
+    assert not _same_head(replace(written, root_hash=b"\x01" * 32), written)
+    assert not _same_head(replace(written, timestamp=NOW + timedelta(seconds=1)), written)
+    assert not _same_head(replace(written, tree_size=2), written)
+
+
+@pytest.mark.parametrize("size", [0, -1])
+def test_an_append_refuses_a_planted_head_of_impossible_size(path: Path, size: int) -> None:
+    filled(path, 3).close()
+    plant(
+        path,
+        "tree_heads",
+        "INSERT INTO tree_heads VALUES (?, zeroblob(32), '2026-01-01T00:00:00Z')",
+        size,
+    )
+
+    with Log.open(path, create=True) as log, pytest.raises(InconsistentLogError):
+        log.append(leaves(1, start=9)[0], NOW + timedelta(days=2))
