@@ -215,8 +215,19 @@ class LogStore:
             (head.tree_size, head.root_hash, _format_timestamp(head.timestamp)),
         )
 
+    def _refuse_planted_heads(self) -> None:
+        """Find in SQL any head seal never wrote, before a planted huge value is loaded."""
+        (planted,) = self._db.execute(
+            "SELECT count(*) FROM tree_heads WHERE typeof(root_hash) != 'blob' "
+            "OR length(root_hash) != ? OR typeof(timestamp) != 'text' OR length(timestamp) != ?",
+            (HASH_SIZE, _TIMESTAMP_LENGTH),
+        ).fetchone()
+        if planted:
+            raise InconsistentLogError("the log holds a tree head that seal never wrote")
+
     def head(self, tree_size: int) -> TreeHead | None:
         """Return the tree head published at this size, if there is one."""
+        self._refuse_planted_heads()
         row = self._db.execute(
             "SELECT tree_size, root_hash, timestamp FROM tree_heads WHERE tree_size = ?",
             (tree_size,),
@@ -225,13 +236,20 @@ class LogStore:
 
     def heads(self) -> Iterator[TreeHead]:
         """Every stored tree head, smallest first."""
+        self._refuse_planted_heads()
         rows = self._db.execute(
             "SELECT tree_size, root_hash, timestamp FROM tree_heads ORDER BY tree_size"
         )
-        for row in rows:
-            yield _head_from_row(row)
+        # Close the cursor even if a row is refused: an unfinished statement would keep the
+        # file open and locked after close(), as long as the exception is referenced.
+        try:
+            for row in rows:
+                yield _head_from_row(row)
+        finally:
+            rows.close()
 
     def latest_head(self) -> TreeHead | None:
+        self._refuse_planted_heads()
         row = self._db.execute(
             "SELECT tree_size, root_hash, timestamp FROM tree_heads ORDER BY tree_size DESC LIMIT 1"
         ).fetchone()
@@ -317,6 +335,9 @@ def _expected_objects() -> set[tuple[str, str, str | None]]:
     finally:
         reference.close()
     return {(str(kind), str(name), sql) for kind, name, sql in rows}
+
+
+_TIMESTAMP_LENGTH = len("2026-01-01T00:00:00Z")
 
 
 def _format_timestamp(moment: datetime) -> str:

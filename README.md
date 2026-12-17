@@ -174,7 +174,7 @@ The test suite flips every bit of a proof file and checks that verification fail
 - Text taken from a proof is escaped before it is printed, so a crafted file name cannot send control sequences to the terminal.
 - Rich tracebacks are disabled because they can print local variables, the salt among them.
 - Each append to the log stores the leaf and the new tree head in one `BEGIN IMMEDIATE` transaction: after a crash both exist or neither does, and two concurrent writers cannot take the same index. The time is read once the lock is held, so heads never go back in time. The tests kill a process in the middle of an append and run concurrent writers.
-- The root is recomputed from all the leaves at each append, and `seal verify --log` and `seal log check` audit the whole log. Both are linear in its size: about one second per 100,000 entries. Simple to audit and fine for a local log; a server will cache subtrees.
+- Every command that uses the log (`seal file`, `seal verify --log`, `seal log head`, `seal log check`) audits the whole log first. This is linear in its size: about one second per 100,000 entries. `seal file` holds the write lock during its audit, so with millions of entries a second writer may give up after its 30-second wait (exit 2). Simple to audit and fine for a local log; a server will cache subtrees.
 
 ## Development
 

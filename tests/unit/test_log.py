@@ -770,6 +770,8 @@ def plant_leaf(path: Path, value: object) -> None:
         ("root_hash", 7),
         ("timestamp", 7),
         ("timestamp", b"2026-12-16T09:30:00Z"),
+        ("root_hash", b"\x00" * 33),
+        ("timestamp", "2026-12-16T09:30:00Z" * 2),
     ],
 )
 def test_a_planted_head_value_is_tampering(path: Path, column: str, value: object) -> None:
@@ -909,3 +911,40 @@ def test_an_append_refuses_a_planted_head_of_impossible_size(path: Path, size: i
 
     with Log.open(path, create=True) as log, pytest.raises(InconsistentLogError):
         log.append(leaves(1, start=9)[0], NOW + timedelta(days=2))
+
+
+def test_a_refused_head_does_not_keep_the_log_locked(path: Path) -> None:
+    filled(path, 2).close()
+    # Well formed for SQL, refused only once read: the cursor is open when the error comes.
+    plant(
+        path,
+        "tree_heads",
+        "UPDATE tree_heads SET timestamp = ? WHERE rowid = 1",
+        "2026-02-30T00:00:00Z",
+    )
+
+    log = Log.open(path, create=False)
+    with pytest.raises(InconsistentLogError) as refused:
+        log.trusted_head(2)
+    log.close()
+
+    # The exception, and its traceback, are still referenced here.
+    assert refused.value is not None
+    with sqlite3.connect(path, timeout=0.1, isolation_level=None) as db:
+        db.execute("BEGIN EXCLUSIVE")
+        db.execute("ROLLBACK")
+    db.close()
+
+
+def test_a_planted_head_is_refused_before_its_values_are_loaded(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    filled(path, 2).close()
+    plant(path, "tree_heads", "UPDATE tree_heads SET root_hash = ? WHERE rowid = 1", b"\x00" * 33)
+
+    def loaded(_row: object) -> None:
+        raise AssertionError("a planted head was loaded")
+
+    monkeypatch.setattr(store_module, "_head_from_row", loaded)
+    with Log.open(path, create=False) as log, pytest.raises(InconsistentLogError):
+        log.trusted_head(2)
