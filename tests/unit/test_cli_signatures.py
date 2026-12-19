@@ -118,10 +118,22 @@ def test_a_key_given_for_an_unsigned_proof_is_refused(sealed: Path, tmp_path: Pa
         del document["log"]["log_id"], document["log"]["tree_head"]["signature"]
 
     edit_proof(sealed, strip)
-    result = run("verify", sealed, "--key", public_key)
+    result = run("verify", sealed, "--key", public_key, "--allow-unsigned")
 
     assert result.exit_code == 2
-    assert "not signed" in result.output
+    assert "this proof is not signed, so --key cannot check it" in result.output
+
+
+def test_allow_unsigned_does_not_relax_a_signed_proof(
+    sealed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The flag is for proofs without signature: a signed one still needs its key."""
+    monkeypatch.setenv("SEAL_LOG", str(tmp_path / "no-log-here.db"))
+
+    result = run("verify", sealed, "--allow-unsigned")
+
+    assert result.exit_code == 2
+    assert "needs the key of its log" in result.output
 
 
 def strip_and_backdate(document: dict[str, Any]) -> None:
@@ -157,6 +169,8 @@ def test_the_report_names_where_the_key_comes_from(sealed: Path, tmp_path: Path)
 
     assert "Key of the log: taken from your log." in run("verify", sealed).output
     assert "Key of the log: taken from --key." in run("verify", sealed, "--key", public_key).output
+    with_log = run("verify", sealed, "--log", os.environ["SEAL_LOG"])
+    assert "Key of the log: taken from the log given with --log." in with_log.output
 
 
 def test_key_and_log_must_name_the_same_log(sealed: Path, tmp_path: Path) -> None:

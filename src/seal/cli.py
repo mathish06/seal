@@ -144,7 +144,13 @@ def verify_file(
     except SealError as error:
         fail(f"INVALID PROOF: {error}")
     say("VALID: the file matches this proof, byte for byte.")
-    _report(proof, head, key, "--key" if key_path else "your log")
+    _report(proof, head, key, _key_source(key_path, log_path))
+
+
+def _key_source(key_path: Path | None, log_path: Path | None) -> str:
+    if key_path is not None:
+        return "--key"
+    return "your log" if log_path is None else "the log given with --log"
 
 
 def _report(
