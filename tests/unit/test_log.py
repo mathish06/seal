@@ -23,6 +23,7 @@ from seal.core.merkle import (
 )
 from seal.core.proof import Signature, TreeHead
 from seal.core.signature import TrustedKey, check_head_signature, sign_head
+from seal.log import rows as rows_module
 from seal.log import store as store_module
 from seal.log.errors import InconsistentLogError, LogError
 from seal.log.log import Log, _same_head
@@ -978,7 +979,7 @@ def test_a_planted_head_is_refused_before_its_values_are_loaded(
     def loaded(*_: object) -> None:
         raise AssertionError("a planted head was loaded")
 
-    monkeypatch.setattr(store_module, "_head_from_row", loaded)
+    monkeypatch.setattr(rows_module, "head_from_row", loaded)
     with Log.open(path, create=False, keys=KEYS) as log, pytest.raises(InconsistentLogError):
         log.trusted_head(2)
 
@@ -1121,3 +1122,15 @@ def test_a_missing_or_planted_key_is_tampering(
 
     with Log.open(path, create=False, keys=KEYS) as log, pytest.raises(InconsistentLogError):
         log.trusted_head(1)
+
+
+def test_an_audit_of_the_structure_leaves_the_signatures_unread(path: Path) -> None:
+    """Nearly 8 KB each with SLH-DSA: every command would read them all, for nothing."""
+    filled(path, 3).close()
+
+    with LogStore(path, create=False) as store:
+        assert [head.signature for head in store.heads()] == [None] * 3
+        signed = list(store.heads(signed=True))
+    assert all(head.signature is not None for head in signed)
+    for head in signed:
+        check_head_signature(head, KEYS.load_signer().public_key.log_id, trusted())

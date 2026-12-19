@@ -207,7 +207,7 @@ class Log:
         """A second pass, after _audited_leaves: a head that breaks the structure of the
         log is reported as such, not as a bad signature."""
         key = self._key()
-        for head in self._store.heads():
+        for head in self._store.heads(signed=True):
             check_signed(head, key, self._keys)
 
     def _audited_leaves(self, current: TreeHead) -> list[bytes]:

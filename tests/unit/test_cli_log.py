@@ -129,6 +129,7 @@ def test_verify_against_the_log(three: list[Path], private_log: Path) -> None:
         assert result.output.startswith("VALID")
         assert f"Entry {index} of the {index + 1} entries signed by the log" in result.output
         assert "Your log holds this very tree head" in result.output
+        assert "rewritten as a whole" not in result.output  # the signatures would show it
         assert "timestamp" not in result.output
 
 
@@ -142,6 +143,7 @@ def test_an_unsigned_proof_is_still_checked_against_the_log(
     assert result.exit_code == 0, result.output
     assert "Entry 1 of the 2 entries recorded in your log" in result.output
     assert "trusted by you alone" in result.output
+    assert "rewritten as a whole would too" in result.output
 
 
 def test_an_altered_file_is_still_altered_with_the_log(

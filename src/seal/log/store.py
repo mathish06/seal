@@ -9,16 +9,15 @@ import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Self
 from urllib.parse import quote
 
-from seal.core.errors import InvalidProofError
 from seal.core.merkle import HASH_SIZE
-from seal.core.proof import SIGNATURE_ALGORITHMS, Signature, TreeHead
+from seal.core.proof import SIGNATURE_ALGORITHMS, TreeHead
 from seal.core.signature import PublicKey
+from seal.log import rows as stored
 from seal.log.errors import InconsistentLogError, LogError
 from seal.log.guard import check_files, check_opened, harden, limit_schema, limit_work
 from seal.log.schema import SCHEMA, SCHEMA_VERSION, STATISTICS_TABLES, Objects, check_schema
@@ -202,7 +201,7 @@ class LogStore:
             (
                 head.tree_size,
                 head.root_hash,
-                _format_timestamp(head.timestamp),
+                stored.format_timestamp(head.timestamp),
                 head.signature.value,
             ),
         )
@@ -222,7 +221,7 @@ class LogStore:
             "SELECT count(*) FROM tree_heads WHERE typeof(root_hash) != 'blob' "
             "OR length(root_hash) != ? OR typeof(timestamp) != 'text' OR length(timestamp) != ? "
             "OR typeof(signature) != 'blob' OR length(signature) != ?",
-            (HASH_SIZE, _TIMESTAMP_LENGTH, SIGNATURE_ALGORITHMS[key.alg][1]),
+            (HASH_SIZE, stored.TIMESTAMP_LENGTH, SIGNATURE_ALGORITHMS[key.alg][1]),
         ).fetchone()
         if planted:
             raise InconsistentLogError("the log holds a tree head that seal never wrote")
@@ -235,21 +234,19 @@ class LogStore:
             "SELECT tree_size, root_hash, timestamp, signature FROM tree_heads WHERE tree_size = ?",
             (tree_size,),
         ).fetchone()
-        return None if row is None or alg is None else _head_from_row(row, alg)
+        return None if row is None or alg is None else stored.head_from_row(row, alg)
 
-    def heads(self) -> Iterator[TreeHead]:
-        """Every stored tree head, smallest first."""
+    def heads(self, *, signed: bool = False) -> Iterator[TreeHead]:
+        """Every stored tree head, smallest first; with their signatures if `signed`."""
         alg = self._signature_alg()
         if alg is None:
             return
-        rows = self._db.execute(
-            "SELECT tree_size, root_hash, timestamp, signature FROM tree_heads ORDER BY tree_size"
-        )
+        rows = self._db.execute(stored.SIGNED_HEADS if signed else stored.HEADS)
         # Close the cursor even if a row is refused: an unfinished statement would keep the
         # file open and locked after close(), as long as the exception is referenced.
         try:
             for row in rows:
-                yield _head_from_row(row, alg)
+                yield stored.head_from_row(row, alg if signed else None)
         finally:
             rows.close()
 
@@ -259,7 +256,7 @@ class LogStore:
             "SELECT tree_size, root_hash, timestamp, signature FROM tree_heads "
             "ORDER BY tree_size DESC LIMIT 1"
         ).fetchone()
-        return None if row is None or alg is None else _head_from_row(row, alg)
+        return None if row is None or alg is None else stored.head_from_row(row, alg)
 
     def close(self) -> None:
         self._db.close()
@@ -328,32 +325,3 @@ def _describe(error: sqlite3.DatabaseError) -> str:
     if name == "SQLITE_TOOBIG":
         return "the log holds a value far larger than any seal writes"
     return "this file is not a seal log"
-
-
-_TIMESTAMP_LENGTH = len("2026-01-01T00:00:00Z")
-
-
-def _format_timestamp(moment: datetime) -> str:
-    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _head_from_row(row: tuple[object, ...], alg: str) -> TreeHead:
-    """Read a stored head. seal never writes a malformed one: it can only be tampering."""
-    tree_size, root_hash, timestamp, signature = row
-    if not isinstance(tree_size, int) or not isinstance(root_hash, bytes):
-        raise InconsistentLogError("the log holds a tree head that seal never wrote")
-    if not isinstance(timestamp, str) or not isinstance(signature, bytes):
-        raise InconsistentLogError("the log holds a tree head that seal never wrote")
-    try:
-        moment = datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-    except ValueError:
-        raise InconsistentLogError("the log holds a timestamp that seal never wrote") from None
-    try:
-        return TreeHead(
-            tree_size=tree_size,
-            root_hash=root_hash,
-            timestamp=moment,
-            signature=Signature(alg=alg, value=signature),
-        )
-    except InvalidProofError:
-        raise InconsistentLogError("the log holds a tree head that seal never wrote") from None

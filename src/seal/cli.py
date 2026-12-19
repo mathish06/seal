@@ -148,8 +148,12 @@ def _report(proof: Proof, trusted_head: TreeHead | None, key: TrustedKey | None)
     )
     if key is not None:
         say(SIGNED)
-    if trusted_head is not None:
-        say(LOCAL_TRUST if key is None else "Your log holds this very tree head.")
+        if trusted_head is not None:
+            say("Your log holds this very tree head, signed by its key.")
+    elif trusted_head is not None:
+        # Unsigned: only the log vouches for the head, and a log rewritten as a whole
+        # would agree with itself.
+        say(LOCAL_TRUST)
         say(
             "The log agrees with itself, but a log rewritten as a whole would too: compare "
             "it with a tree head you kept elsewhere, using seal log check."
