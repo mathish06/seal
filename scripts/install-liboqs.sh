@@ -5,7 +5,7 @@
 #
 # Without it, importing oqs clones and builds liboqs by itself, from the network, at
 # import time. seal refuses to let that happen (see seal.signers.slh_dsa): run this
-# script once per machine instead. CI runs it too, and caches the result.
+# script once per machine instead. CI runs it too.
 #
 # Usage: scripts/install-liboqs.sh   (installs into $OQS_INSTALL_PATH, default ~/_oqs)
 set -euo pipefail
