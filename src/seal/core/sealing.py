@@ -8,6 +8,7 @@ from seal.core.digests import FileDigests
 from seal.core.errors import FileMismatchError, InvalidProofError
 from seal.core.merkle import leaf_hash, merkle_root, verify_inclusion
 from seal.core.proof import LogEntry, Proof, Subject, TreeHead
+from seal.core.signature import TrustedKey, check_head_signature
 
 
 def seal_digests(filename: str, salt: bytes, digests: FileDigests, sealed_at: datetime) -> Proof:
@@ -32,23 +33,37 @@ def build_proof(filename: str, salt: bytes, digests: FileDigests, entry: LogEntr
     return Proof(subject=Subject(filename=filename, salt=salt, digests=digests), log=entry)
 
 
-def verify_proof(proof: Proof, digests: FileDigests, trusted_head: TreeHead | None = None) -> None:
+def verify_proof(
+    proof: Proof,
+    digests: FileDigests,
+    trusted_head: TreeHead | None = None,
+    trusted_key: TrustedKey | None = None,
+) -> None:
     """Raise unless the proof is coherent and describes the file behind these digests.
 
     The digests must come from the file itself, hashed with the salt of the proof.
     Failure is an exception and not a return value, so that it cannot be ignored.
 
-    An inclusion path does not bind the tree size, and no signature vouches for it yet.
-    Without a trusted tree head, only the single-entry tree of seal_digests is accepted.
-    With one, read from a log the verifier trusts, the proof must name that exact head.
-    The filename is never authenticated; the timestamp only by a trusted head.
+    An inclusion path does not bind the tree size: something must vouch for the head.
+    - With a trusted key, the head must carry its valid signature: size, root and
+      timestamp are then authenticated, whatever the size of the log.
+    - With a trusted tree head, read from a log the verifier trusts, the proof must name
+      that exact head.
+    - With neither, only the single-entry tree of seal_digests is accepted.
+    A signed proof is never accepted without a key: a signature that is not checked
+    would make VALID mean more than it does. The filename is never authenticated.
     """
     log, head = proof.log, proof.log.tree_head
-    if trusted_head is None:
-        if head.tree_size != 1 or log.leaf_index != 0:
-            raise InvalidProofError("a proof from a larger log needs a trusted tree head")
-    else:
+    if trusted_key is not None:
+        check_head_signature(head, log.log_id, trusted_key)
+    elif head.signature is not None:
+        raise InvalidProofError("this proof is signed: checking it needs the key of its log")
+    if trusted_head is not None:
         _check_trusted_head(head, trusted_head)
+    elif trusted_key is None and (head.tree_size != 1 or log.leaf_index != 0):
+        raise InvalidProofError(
+            "a proof from a larger log needs a trusted tree head, or the key of its log"
+        )
     expected_leaf = leaf_hash(proof.subject.digests.leaf_data())
     if not hmac.compare_digest(expected_leaf, log.leaf_hash):
         raise InvalidProofError("leaf_hash does not match the digests of the proof")

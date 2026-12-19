@@ -12,8 +12,38 @@ MAX_PATH_LENGTH = 64
 MAX_FILENAME_LENGTH = 255
 # Largest integer that every JSON implementation reads exactly (RFC 8785 relies on it).
 MAX_INTEGER = 2**53 - 1
+LOG_ID_SIZE = 32
+
+# The signature algorithms a proof may name, with their public key and signature sizes
+# in bytes. Each is named in the proof, so that another can be added without breaking
+# old proofs (cryptographic agility). SLH-DSA relies on hash functions only, which
+# quantum computers are not known to break.
+SIGNATURE_ALGORITHMS: dict[str, tuple[int, int]] = {"slh-dsa-sha2-128s": (32, 7856)}
 
 _FORBIDDEN_IN_FILENAME = frozenset("/\\\0")
+
+
+@dataclass(frozen=True, slots=True)
+class Signature:
+    """A signature, and the algorithm that made it."""
+
+    alg: str
+    value: bytes = field(repr=False)  # 7856 bytes: unreadable in a repr
+
+    def __post_init__(self) -> None:
+        _check_length(self.value, signature_size(self.alg), "signature")
+
+
+def signature_size(alg: str) -> int:
+    """Size of a signature in bytes, or InvalidProofError for an unknown algorithm."""
+    if alg not in SIGNATURE_ALGORITHMS:
+        raise InvalidProofError("unknown signature algorithm")
+    return SIGNATURE_ALGORITHMS[alg][1]
+
+
+def format_timestamp(moment: datetime) -> str:
+    """The only spelling of a timestamp in a proof or a signed tree head."""
+    return moment.isoformat().removesuffix("+00:00") + "Z"
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,11 +64,12 @@ class Subject:
 
 @dataclass(frozen=True, slots=True)
 class TreeHead:
-    """State of the log. The timestamp is only a claim until the head is signed."""
+    """State of the log. Unsigned, the timestamp is only a claim."""
 
     tree_size: int
     root_hash: bytes
     timestamp: datetime
+    signature: Signature | None = None
 
     def __post_init__(self) -> None:
         _check_integer(self.tree_size, "tree_size")
@@ -49,14 +80,22 @@ class TreeHead:
 
 @dataclass(frozen=True, slots=True)
 class LogEntry:
-    """Position of the file in the log, and the path from its leaf to the root."""
+    """Position of the file in the log, and the path from its leaf to the root.
+
+    log_id names the key that signed the tree head: both are present, or neither.
+    """
 
     leaf_index: int
     leaf_hash: bytes
     inclusion_path: tuple[bytes, ...]
     tree_head: TreeHead
+    log_id: bytes | None = None
 
     def __post_init__(self) -> None:
+        if (self.log_id is None) != (self.tree_head.signature is None):
+            raise InvalidProofError("log_id and the signature of the tree head go together")
+        if self.log_id is not None:
+            _check_length(self.log_id, LOG_ID_SIZE, "log_id")
         _check_integer(self.leaf_index, "leaf_index")
         _check_length(self.leaf_hash, HASH_SIZE, "leaf_hash")
         if len(self.inclusion_path) > MAX_PATH_LENGTH:

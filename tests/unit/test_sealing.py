@@ -14,10 +14,13 @@ from seal.core.errors import FileMismatchError, InvalidProofError, SealError
 from seal.core.merkle import inclusion_path, leaf_hash, merkle_root
 from seal.core.proof import LogEntry, Proof, TreeHead
 from seal.core.sealing import build_proof, seal_digests, verify_proof
+from seal.core.signature import Signer, TrustedKey, sign_head
 
 SALT = bytes(range(32))
 CONTENT = b"hello world"
 SEALED_AT = datetime(2026, 12, 12, 9, 30, tzinfo=UTC)
+
+type Trust = Callable[[Signer], TrustedKey]
 
 
 def flip(value: bytes) -> bytes:
@@ -92,7 +95,8 @@ def test_every_authenticated_field_is_checked(
 
 
 def test_filename_and_timestamp_are_not_authenticated(proof: Proof) -> None:
-    """Known limit: no hash covers them. A signed tree head will bind the timestamp."""
+    """Known limit of an unsigned proof: no hash covers them. A signature binds the
+    timestamp (see test_the_timestamp_of_a_signed_proof_is_authenticated)."""
     check(edit_subject(filename="other.pdf")(proof))
     check(edit_head(lambda head: replace(head, timestamp=SEALED_AT + timedelta(days=1)))(proof))
 
@@ -209,6 +213,103 @@ def test_every_flipped_bit_is_rejected_against_a_trusted_head(index: int, size: 
             # As seal verify does: the file is hashed with the salt the proof gives.
             digests = hash_chunks(tampered.subject.salt, [CONTENT])
             verify_proof(tampered, digests, trusted_head=head)
+        except SealError:
+            continue
+        accepted += 1
+        restored = replace(tampered, subject=replace(tampered.subject, filename="a"))
+        assert restored == proof, f"bit {position} altered an authenticated field"
+    assert accepted > 0
+
+
+def signed_proof_in_log(signer: Signer, index: int, size: int = 3) -> Proof:
+    """proof_in_log, with a tree head signed by `signer`."""
+    proof, head = proof_in_log(index, size)
+    entry = replace(proof.log, tree_head=sign_head(signer, head), log_id=signer.public_key.log_id)
+    return replace(proof, log=entry)
+
+
+@pytest.mark.parametrize(("index", "size"), [(0, 1), (0, 3), (2, 3), (6, 8)])
+def test_a_signed_proof_verifies_with_the_key_of_its_log(
+    signer: Signer, trust: Trust, index: int, size: int
+) -> None:
+    """No trusted head needed: the signature vouches for the size of the log."""
+    proof = signed_proof_in_log(signer, index, size)
+
+    verify_proof(proof, hash_chunks(SALT, [CONTENT]), trusted_key=trust(signer))
+
+
+def test_a_signed_proof_also_matches_a_trusted_head(signer: Signer, trust: Trust) -> None:
+    proof = signed_proof_in_log(signer, 1)
+    head = proof.log.tree_head
+    digests = proof.subject.digests
+
+    verify_proof(proof, digests, trusted_head=head, trusted_key=trust(signer))
+    with pytest.raises(InvalidProofError, match="not the trusted one"):
+        verify_proof(
+            proof, digests, trusted_head=replace(head, tree_size=4), trusted_key=trust(signer)
+        )
+
+
+@pytest.mark.parametrize("with_head", [False, True])
+def test_a_signed_proof_is_never_accepted_without_a_key(signer: Signer, with_head: bool) -> None:
+    """A signature nobody checks must not pass for one that was checked."""
+    proof = signed_proof_in_log(signer, 0, 1)
+    head = proof.log.tree_head if with_head else None
+
+    with pytest.raises(InvalidProofError, match="needs the key of its log"):
+        verify_proof(proof, proof.subject.digests, trusted_head=head)
+
+
+def test_a_key_does_not_accept_an_unsigned_proof(
+    proof: Proof, signer: Signer, trust: Trust
+) -> None:
+    """Otherwise removing the signature would be a way around the key."""
+    with pytest.raises(InvalidProofError, match="not signed"):
+        verify_proof(proof, proof.subject.digests, trusted_key=trust(signer))
+
+
+def test_a_proof_signed_by_another_log_is_rejected(
+    signer: Signer, other_signer: Signer, trust: Trust
+) -> None:
+    proof = signed_proof_in_log(other_signer, 1)
+
+    with pytest.raises(InvalidProofError, match="another log"):
+        verify_proof(proof, proof.subject.digests, trusted_key=trust(signer))
+
+
+def test_a_proof_that_names_the_trusted_log_but_another_signature_is_rejected(
+    signer: Signer, other_signer: Signer, trust: Trust
+) -> None:
+    proof = signed_proof_in_log(other_signer, 1)
+    forged = replace(proof, log=replace(proof.log, log_id=signer.public_key.log_id))
+
+    with pytest.raises(InvalidProofError, match="not valid"):
+        verify_proof(forged, forged.subject.digests, trusted_key=trust(signer))
+
+
+def test_the_timestamp_of_a_signed_proof_is_authenticated(signer: Signer, trust: Trust) -> None:
+    proof = signed_proof_in_log(signer, 0, 1)
+    later = edit_head(lambda head: replace(head, timestamp=SEALED_AT + timedelta(days=1)))(proof)
+
+    with pytest.raises(InvalidProofError, match="not valid"):
+        verify_proof(later, later.subject.digests, trusted_key=trust(signer))
+
+
+@pytest.mark.parametrize(("index", "size"), [(0, 1), (3, 5)])
+def test_every_flipped_bit_of_a_signed_proof_is_rejected(
+    signer: Signer, trust: Trust, index: int, size: int
+) -> None:
+    """With the key of the log, only the filename may change: nothing signs it."""
+    proof = signed_proof_in_log(signer, index, size)
+    raw = encode_proof(proof)
+    accepted = 0
+    for position in range(len(raw) * 8):
+        flipped = bytearray(raw)
+        flipped[position // 8] ^= 1 << position % 8
+        try:
+            tampered = decode_proof(bytes(flipped))
+            digests = hash_chunks(tampered.subject.salt, [CONTENT])
+            verify_proof(tampered, digests, trusted_key=trust(signer))
         except SealError:
             continue
         accepted += 1
