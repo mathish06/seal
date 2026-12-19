@@ -23,27 +23,31 @@ Prove that an exact file existed at a given time and has not changed since, with
 
 Seal issues a self-contained proof (`.seal.json`) for any file. Anyone holding the file, its proof and the public key of the log can verify the proof offline, with no account, no network access and no trust in a running service.
 
-- **Confidential.** Only salted digests leave your machine, never the file. The digests do not reveal its content, even for short or guessable files.
-- **Tamper-evident.** Every seal goes into an append-only Merkle log, as in [Certificate Transparency](https://certificate.transparency.dev/). Rewriting, reordering or removing any past entry is detectable.
+- **Confidential.** Only salted digests leave your machine, never the file. As long as the proof, which holds the salt, stays private, the digests do not reveal the content, even of short or guessable files.
+- **Tamper-evident.** Every seal goes into an append-only Merkle log, as in [Certificate Transparency](https://certificate.transparency.dev/). Checked against a tree head and a public key kept elsewhere, any rewriting, reordering or removal of past entries is detectable.
 - **Post-quantum.** Tree heads are signed with SLH-DSA (NIST FIPS 205), a signature scheme whose security rests only on hash functions. Proofs issued today are built to remain unforgeable once quantum computers can break RSA and elliptic curves.
-- **Crash-safe.** Every write is atomic. An interruption at any point leaves either the complete result or nothing, and never a half-written proof, log entry or key.
+- **Crash-safe.** Each step is atomic: a proof file, a log entry with its signed tree head, and a key file are each written completely or not at all. See [Atomicity and crash safety](#atomicity-and-crash-safety) for the exact guarantees and their limits.
 - **Standards-based.** RFC 9162 (Merkle trees and proofs), FIPS 205 (signatures), RFC 8785 (canonical JSON). No custom cryptographic primitive.
 
-Typical uses: sealing legal exhibits and contracts, establishing prior art for designs or source code, and keeping audit trails of reports and datasets.
+Target uses, once external anchoring ships: sealing legal exhibits and contracts, establishing prior art for designs or source code, and keeping audit trails of reports and datasets.
 
 ## Quick start
 
-Requires Python 3.12, [uv](https://docs.astral.sh/uv/), git and a C compiler (to build liboqs).
+Requires Linux (tested in CI), Python 3.12, [uv](https://docs.astral.sh/uv/), git, a C compiler and make (to build liboqs).
 
 ```bash
 git clone https://github.com/mathish06/seal.git && cd seal
 uv sync --locked
-scripts/install-liboqs.sh        # builds liboqs 0.17.0 at a pinned, verified commit
+scripts/install-liboqs.sh        # builds liboqs 0.17.0 at a pinned commit
 ```
 
-Seal a file, then verify it:
+Seal files, then verify one:
 
 ```console
+$ uv run seal file report.txt
+Sealed as entry 0 of the log. Keep this proof with the file:
+report.txt.seal.json
+
 $ uv run seal file contract.pdf
 Sealed as entry 1 of the log. Keep this proof with the file:
 contract.pdf.seal.json
@@ -54,20 +58,26 @@ Entry 1 of the 2 entries signed by the log 004c8fd6dc172f997e422d66d7c1bf7ee1ce6
 Key of the log: taken from your log.
 The date is authenticated by the key of the log, as far as you trust that key: whoever holds it could sign any date, until tree heads are anchored.
 Not authenticated: filename contract.pdf
-
-$ echo "x" >> contract.pdf && uv run seal verify contract.pdf
-ALTERED: the file does not match the proof
 ```
 
-To let someone else verify, publish the public key of your log. Recipients need nothing else: no access to your log, and no network.
+To let someone else verify, publish the public key of your log through a channel they trust. Recipients need nothing else: no access to your log, and no network.
 
 ```console
 $ uv run seal log key > log.pub
 $ uv run seal verify contract.pdf --key log.pub
+VALID: the file matches this proof, byte for byte.
+...
+```
+
+Any change to the file, even a single byte, is caught:
+
+```console
+$ echo "x" >> contract.pdf && uv run seal verify contract.pdf --key log.pub
+ALTERED: the file does not match the proof
 ```
 
 > [!IMPORTANT]
-> **Keep the proof file, and keep it private.** It holds the salt. Without the salt, the file can never be verified again. With it, anyone can test guesses against the digests. Seal creates proofs readable by their owner only (`0600`) and never overwrites an existing one. On a Windows drive mounted in WSL (`/mnt/c/...`), Linux permissions do not apply: there, only the Windows permissions of the folder protect the proof.
+> **Keep the proof file, and keep it private.** It holds the salt. Without the salt, the file can never be verified again. With it, anyone can test guesses against the digests. Seal creates proofs readable by their owner only (`0600`) and does not overwrite an existing one. On a Windows drive mounted in WSL (`/mnt/c/...`), Linux permissions do not apply: there, only the Windows permissions of the folder protect the proof.
 
 ## How it works
 
@@ -108,47 +118,51 @@ Seal signs every tree head with **SLH-DSA-SHA2-128s**, standardized by NIST in [
 
 | Property | Why it matters |
 | --- | --- |
-| **Security rests only on hash functions** | No number-theoretic or lattice assumption. Breaking it means breaking SHA-256, the most studied primitive in use, against which quantum computers offer only a generic speed-up. |
+| **Security rests only on hash functions** | No number-theoretic or lattice assumption. Its security reduces to standard properties of SHA-256, the hash this parameter set uses, against which quantum computers are only known to offer generic speed-ups. |
 | **Stateless** | Unlike stateful hash-based schemes (XMSS, LMS), there is no one-time key to track. Restoring a backup or running two signers cannot reuse a one-time key and leak the private key. |
 | **NIST security category 1** | Roughly as hard to break as recovering an AES-128 key, against classical and quantum attackers. |
-| **"s" (small) parameter set** | 7,856-byte signatures instead of 17,088 for the fast set, at the cost of slower signing (about 0.35 s). Signing happens once per seal, while verification stays fast (under 1 ms). |
+| **"s" (small) parameter set** | 7,856-byte signatures instead of 17,088 for the fast set, at the cost of slower signing (about 0.35 s on our development machine). Signing happens once per seal, while verification stays fast (under 1 ms). |
 
 How Seal uses it:
 
 - **Pure mode with a context string** (`seal-tree-head-v1`), as FIPS 205 provides for domain separation. The signed message also names its format and the `log_id`. A signature is therefore valid for one tree head of one log, and for nothing else.
-- **Hedged (randomized) signing.** Fresh randomness is mixed into each signature, which hardens it against fault and side-channel attacks.
+- **Hedged (randomized) signing.** Fresh randomness is mixed into each signature (the hedged variant of FIPS 205), so the same tree head never gets the same signature twice. This helps against some side-channel attacks; it does not stop fault attacks, which the next point handles.
 - **Sign-then-verify.** Every signature is verified before it is used. A hardware or software fault during signing can produce a bad signature, and some faults leak key material through it. Such a signature is never released.
-- **Pinned implementation.** The signature code is [liboqs](https://openquantumsafe.org/) 0.17.0, built from a pinned and verified commit. At startup, Seal checks the library version, the algorithm, support for context strings and every key and signature size, and refuses anything else. It also stops `liboqs-python` from downloading and compiling code by itself at import time.
+- **Pinned implementation.** The signature code is [liboqs](https://openquantumsafe.org/). `scripts/install-liboqs.sh` builds version 0.17.0 (SLH-DSA only) and refuses it unless its tag points to the expected git commit. Before first use, Seal checks that the loaded library reports 0.17.0, enables SLH-DSA-SHA2-128s with context strings and uses the FIPS 205 key and signature sizes. It does not check that this is the build the script made: a system-wide liboqs 0.17.0 would be loaded first. Seal refuses to import `liboqs-python` until the library is found, so `liboqs-python` never downloads and builds it by itself.
 
 ### The whole chain is hash-based
 
 | Component | Primitive | Basis of security | Known quantum attack |
 | --- | --- | --- | --- |
-| File digests | SHA-256 and BLAKE3, both required | Hash functions, two independent designs | Grover: generic quadratic speed-up, about 128-bit preimage security remains |
+| File digests | SHA-256 and BLAKE3, both required | Hash functions, two independent designs | Grover: generic quadratic speed-up, about 128-bit preimage security remains. The best quantum collision search (BHT) needs about 2^85 operations and impractically large quantum memory; it is not considered better than the classical 2^128 in practice. |
 | Merkle log | SHA-256 with domain separation | Hash function | Same as above |
 | Tree-head signature | SLH-DSA-SHA2-128s | Hash function (SHA-256) | No known attack beyond generic speed-ups |
 | Canonical encoding | RFC 8785 JSON | Not cryptographic | Not applicable |
 
 Nothing in a Seal proof depends on factoring, discrete logarithms or elliptic curves.
 
-**Crypto-agility.** Every element of a proof names its algorithm (`sha256`, `blake3`, `slh-dsa-sha2-128s`). New algorithms, such as ML-DSA (FIPS 204), can be added without invalidating existing proofs. A verifier rejects an algorithm it does not know rather than guessing.
+**Crypto-agility.** Digests and signatures name their algorithm (`sha256`, `blake3`, `slh-dsa-sha2-128s`); the Merkle hash (SHA-256) is fixed by the format version. New algorithms, such as ML-DSA (FIPS 204), can be added without invalidating existing proofs. A verifier rejects an algorithm it does not know rather than guessing.
 
 ## Atomicity and crash safety
 
-Seal is designed so that a crash, a power loss or a killed process at any point leaves the system in a valid state. Every write is all-or-nothing:
+Each write is all-or-nothing, and a crash at any point leaves the log consistent:
 
 | Operation | Guarantee | Mechanism |
 | --- | --- | --- |
 | **Append to the log** | The leaf and its new signed tree head are both stored, or neither is. | One SQLite `BEGIN IMMEDIATE` transaction. After a crash, SQLite rolls back the unfinished transaction from its rollback journal. |
-| **Concurrent sealing** | Two writers never take the same index, and tree heads never go back in time. | The write lock is taken first. The time is then read and the head signed while the lock is held, so heads are strictly ordered. |
-| **Proof file** | A crash leaves a complete proof or no proof. An existing proof is never overwritten. | Written to a private temporary file in the same directory, flushed to disk with `fsync`, then published with `os.link`. Unlike `os.replace`, `os.link` fails rather than replace a proof created in the meantime, whose salt would be lost. |
+| **Concurrent sealing** | Two writers never take the same index, and tree heads never go back in time. | The write lock is taken first. The time is then read and the head signed while the lock is held, so head times never decrease. |
+| **Proof file** | A crash leaves a complete proof or no proof. An existing proof is not overwritten. | Written to a private temporary file in the same directory, flushed to disk with `fsync`, then published with `os.link`. Unlike `os.replace`, `os.link` fails rather than replace a proof created in the meantime, whose salt would be lost. On file systems without hard links, such as exFAT, Seal checks that the name is free and falls back to `os.replace`, which leaves a small race. |
 | **Private key file** | Never half-written and never replaced. | Temporary file created with `O_EXCL \| O_NOFOLLOW` in mode `0600`, flushed to disk with `fsync` and linked into place; its directory is then synced too. |
-| **Log creation** | A new log and its key are created together. | The key is generated and recorded under the same write lock. Database triggers forbid ever changing it afterwards. |
-| **Reads** | Read-only commands see one consistent state, even while another process appends. | Each read runs inside one transaction on a `query_only` connection. A read never modifies the log. |
+| **Log creation** | Two processes cannot record two keys for one log. | The key is generated and recorded under the write lock, and database triggers refuse to change it afterwards. A crash between writing the key file and recording the key leaves a key file without its log: Seal refuses to reuse it, and you move it away to start over. |
+| **Reads** | An audit sees one consistent state, even while another process appends. | Read-only commands use a `query_only` connection, and each audit runs in one read transaction. The only change a reader can make is SQLite rolling back an append interrupted by a crash. |
 
-These guarantees are tested rather than assumed: the test suite kills a process in the middle of an append, runs concurrent writers, and simulates failing `fsync`, unsupported hard links and full disks.
+Process crashes are tested: the suite kills a process in the middle of an append and while it writes a proof, runs concurrent writers, and simulates failing `fsync`, missing hard links and a full disk. Durability across a power cut relies on `fsync` and SQLite's `synchronous=FULL`, and is not tested.
 
-One failure mode is accepted and documented: if the proof cannot be written after the entry has been added to the log (for example, the disk is full), the log keeps an entry whose salt is lost. The log stays consistent, but that one entry can never be verified.
+**Known limits.**
+
+- Sealing takes two steps, the log entry first and the proof second. If the proof cannot be written after the entry was added (an interruption, a full disk), the log keeps an entry whose proof and salt are lost. The log stays consistent, but that entry can never be verified.
+- The proof's directory is not synced after the proof is published: after a power cut, a proof reported as written can be missing, while its log entry is durable.
+- A hard crash can leave a private temporary file behind: `.tmp-*.seal.json`, which holds a salt, or `.log.db.key.*.tmp`, which is a copy of the private key. Delete them by hand.
 
 ## Defense in depth
 
@@ -163,23 +177,23 @@ One failure mode is accepted and documented: if the proof cannot be written afte
 
 - **Append-only, enforced in the database.** SQLite triggers refuse `UPDATE` and `DELETE`, gaps in leaf indices, and tree heads older than the previous one.
 - **Schema verification.** Every time the log is opened, its tables and triggers are compared with the expected schema. A log whose safeguards were dropped or weakened is reported as tampered with.
-- **Full audit before use.** Every command that uses the log first recomputes every tree head from the leaves. It also checks that the sizes run from 1 to n with no gap, that times never go backwards, and that no leaf is missing or extra. The latest head, and any head a proof refers to, are checked against the log's signature. `seal file` never extends a log that contradicts itself.
-- **Consistency proofs.** `seal log check SIZE ROOT` proves, with an RFC 9162 §2.1.4 consistency proof, that the log has only grown since a tree head you kept elsewhere. It also verifies the signature of every stored head.
-- **One key, one log**, as in Certificate Transparency. The public key is recorded when the log is created and can never change. A key without its log is never reused, and a log from an earlier format is refused rather than re-signed, which would date its old entries to the day of re-signing.
+- **Full audit before use.** `seal file`, `seal verify --log` and every `seal log` command first recompute every tree head from the leaves. It also checks that the sizes run from 1 to n with no gap, that times never go backwards, and that no leaf is missing or extra. The latest head, and any head a proof refers to, are checked against the log's signature. `seal file` never extends a log that contradicts itself. `seal verify` without `--log` only reads the log's public key.
+- **Consistency proofs.** `seal log check SIZE ROOT` proves, with an RFC 9162 §2.1.4 consistency proof, that the log has only grown since a tree head you kept elsewhere. It also verifies the signature of every stored head. Timestamps are not part of the Merkle tree, so a kept tree head does not catch heads re-signed with other dates.
+- **One key, one log**, as in Certificate Transparency. The public key is recorded when the log is created. Seal never changes it, and database triggers refuse to; like every safeguard inside the file, this stops mistakes, not someone who can edit the file. A key without its log is never reused, and a log from an earlier format is refused rather than re-signed, which would date its old entries to the day of re-signing.
 
 ### Hostile input
 
 Proofs, public keys, key files and even log files are treated as untrusted input:
 
-- **Strict proof parser.** Unknown or duplicate keys are rejected, and so is `null` used in place of a field. Byte strings must be lowercase hex of the exact size of their field. Integers must be whole numbers from 0 to 2^53 − 1, without fraction, exponent or `-0`. File names must be non-empty, at most 255 characters, and free of path separators and NUL. Timestamps must be UTC with whole seconds. An inclusion path may hold at most 64 elements, and a proof file may be at most 256 KiB. A field that cannot be checked yet (`anchors`) is refused rather than ignored. The version is checked before anything else, and an unknown version is refused.
-- **Hostile log files.** Before SQLite opens a log, Seal checks the files next to it: journals, WAL files, links. A journal that names another file to delete is refused, and so is a log switched to WAL mode. Schema size, value size and the work SQLite may perform are bounded, so a crafted database cannot exhaust memory or loop forever.
+- **Strict proof parser.** Unknown or duplicate keys are rejected, and so is `null` used in place of a field. Byte strings must be lowercase hex of the exact size of their field. Integers must be whole numbers from 0 to 2^53 − 1, without fraction, exponent or `-0`. File names must be non-empty, at most 255 characters, and free of path separators and NUL. Timestamps must be UTC with whole seconds. An inclusion path may hold at most 64 elements, and a proof file may be at most 256 KiB. A field that cannot be checked yet (`anchors`) is refused rather than ignored. The format name and version are checked before any other field, and an unknown version is refused.
+- **Hostile log files.** Before SQLite opens a log, Seal checks the files next to it: journals, WAL files, links. A journal that names another file to delete is refused, and so is a log switched to WAL mode. Schema size, value size and the work SQLite may perform are bounded, to stop a crafted database from exhausting memory or running forever. Known limits: a file swapped in between the check and the opening is not caught; a journal that is a hard link to another file is not detected; a file of yours named `<log>-journal` whose first 28 bytes are zero would still be deleted by SQLite; Windows is not tested in CI.
 - **Safe output.** Text taken from a proof is escaped before printing, so a crafted file name cannot drive the terminal. Rich tracebacks are disabled, because they can print local variables such as the salt. Error messages never quote a key or a proof, and the parsing errors that hold their content are discarded, not chained.
 
 ### Key protection
 
 The private key is stored next to the log, in `log.db.key`. It is protected as follows:
 
-- **Permissions.** Mode `0600`. The key is refused if it belongs to another user or if other users can access it, as ssh does.
+- **Permissions.** Mode `0600`. On POSIX systems, the key is refused if it belongs to another user or if other users can access it, as ssh does.
 - **Safe reading.** The file is opened without following links, and without blocking on a named pipe. It must be a regular file of bounded size. The checks run on the opened descriptor itself, so the file cannot be swapped between the check and the read.
 - **Never printed.** The key never appears in output, logs or error messages. The signer's `repr` shows only the `log_id`.
 - **Not encrypted.** Anyone who can read the key file can sign for the log, so keep it out of shared backups. Encrypting the key is planned for the server (milestone 5).
@@ -187,17 +201,17 @@ The private key is stored next to the log, in `log.db.key`. It is protected as f
 ### Verification policy
 
 - **No key, no signed proof.** A signed proof is never accepted without the public key of its log.
-- **No downgrade.** A public key never accepts an unsigned proof. `seal verify` refuses unsigned proofs unless `--allow-unsigned` is given, so exit code 0 always means "signature checked", never "nothing checked".
+- **No downgrade.** A public key never accepts an unsigned proof. `seal verify` refuses unsigned proofs unless `--allow-unsigned` is given: without that flag, exit code 0 always means that a signature was checked.
 - **One log at a time.** `--key` and `--log` must name the same log.
 - **Distinct exit codes.** `0` valid, `1` altered or rewritten, `2` no verdict. A crash can never pass for a verdict.
 
 ### Supply chain and engineering
 
-- **Pinned dependencies.** liboqs is built from a pinned commit and its hash is verified. Python dependencies are locked in `uv.lock`. GitHub Actions are pinned by commit hash.
-- **Static analysis in CI.** `mypy --strict`, `ruff`, `bandit` and `semgrep` run on every change.
+- **Pinned dependencies.** liboqs is built from a pinned tag, and its git commit ID is checked after cloning. Python dependencies are locked in `uv.lock`. GitHub Actions are pinned by commit hash.
+- **Static analysis in CI.** `mypy --strict`, `ruff`, `bandit` and `semgrep` run on every pull request and every push to `main`.
 - **Pure core.** `seal.core` performs no I/O and imports no other part of the package, which a test enforces. Signers and verifiers are injected through interfaces.
-- **Independent test vectors.** The vectors in `tests/vectors/` were generated without the `seal` package: Certificate Transparency reference data, a second implementation of consistency proofs, and SLH-DSA tree heads signed by liboqs directly.
-- **Tests.** Bit-flip tests change every bit of a signed proof and require verification to fail, outside the unauthenticated `filename`. Property-based tests (hypothesis) check inclusion proofs across tree sizes from 1 to 1000, and consistency proofs between any two sizes up to 200. Crash and concurrency tests cover the log.
+- **Independent test vectors.** `merkle.json` uses Certificate Transparency reference data. Its consistency proofs and `signed_heads.json` (SLH-DSA tree heads signed by liboqs directly) come from generator scripts in `tests/vectors/` that do not import `seal`.
+- **Tests.** Bit-flip tests change every bit of a signed proof (signed with the fast Ed25519 test signer) and require verification to fail, outside the unauthenticated `filename`. Property-based tests (hypothesis) check inclusion proofs across tree sizes from 1 to 1000, and consistency proofs between any two sizes up to 200. Crash and concurrency tests cover the log.
 
 ## Threat model
 
@@ -210,11 +224,12 @@ The private key is stored next to the log, in `log.db.key`. It is protected as f
 | Adversary | Attempt | Defense |
 | --- | --- | --- |
 | Depositor | Swap the file after sealing | Double digest under a per-file salt |
+| Depositor who holds the log key (the local log today) | Backdate a seal | Not defended until anchoring (milestone 4): the key holder signs whatever time their clock shows. |
 | Proof forger | Edit a proof, strip its signature, backdate it, relabel its algorithm | SLH-DSA signature over size, root, time and log identity; strict parser; no-downgrade policy |
-| Log tamperer without the key | Rewrite, reorder or remove entries | Signatures on every head, full audit, consistency proofs |
+| Log tamperer without the key | Rewrite, reorder or remove entries | Detected by `seal verify --key` with a public key kept elsewhere, and by `seal log check` against a kept tree head. Local audits trust the key stored in the log file: whoever can write that file can roll it back to an earlier copy, or replace it and its key with a re-signed log. Keep the output of `seal log key` with the tree heads you keep. |
 | Observer | Guess a file from its digest | 32-byte random salt; the file never leaves the machine |
 | Quantum adversary | Forge signatures or find hash collisions | Hash-based signatures and digests throughout |
-| Supplier of a crafted log | Make SQLite delete files, hang, or exhaust memory | Neighbouring files checked before opening; bounded SQLite work and value sizes |
+| Supplier of a crafted log | Make SQLite delete files, hang, or exhaust memory | Neighbouring files checked before opening; bounded SQLite work and value sizes (see the known limits above) |
 
 **Assumptions.** SHA-256 and BLAKE3 are not broken at the same time. SLH-DSA and its liboqs implementation are sound. The machine that hashes the file is not compromised. The public key used to verify reached you through a trusted channel, not alongside the proof, and its private key was not stolen.
 
@@ -223,7 +238,7 @@ The private key is stored next to the log, in `log.db.key`. It is protected as f
 | Item | Status |
 | --- | --- |
 | `timestamp` | Signed, so it cannot be changed without the key. But until anchoring (milestone 4), it is the date the key holder claims. |
-| Rewrite by the key holder | The holder of the private key can re-sign a rewritten log. A tree head kept outside the log detects this today; public anchoring will detect it for everyone. |
+| Rewrite by the key holder | The holder of the private key can re-sign a rewritten log. A tree head kept outside the log detects changed, removed or reordered entries, but not heads re-signed with other dates: timestamps are not part of the Merkle tree. Public anchoring will close this for everyone. |
 | `filename` | Not covered by any hash or signature. It is a hint for humans, by design. |
 
 **Out of scope.** Whether the content is true or original, who wrote it, and anything that happened to the file before it was sealed.
@@ -240,7 +255,7 @@ The private key is stored next to the log, in `log.db.key`. It is protected as f
 | `seal log check SIZE ROOT` | Prove that the log only grew since a tree head you kept. |
 | `seal log key` | Print the public key of the log, for verifiers. |
 
-The log is located at `--log PATH`, else `$SEAL_LOG`, else `$XDG_DATA_HOME/seal/log.db` (by default `~/.local/share/seal/log.db`, in a `0700` folder). It holds leaf hashes, signed tree heads and its public key, never a file or a salt.
+The log is located at `--log PATH`, else `$SEAL_LOG`, else `$XDG_DATA_HOME/seal/log.db` (by default `~/.local/share/seal/log.db`; Seal creates its folder with mode `0700`). It holds leaf hashes, signed tree heads and its public key, never a file or a salt.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -278,7 +293,7 @@ The log is located at `--log PATH`, else `$SEAL_LOG`, else `$XDG_DATA_HOME/seal/
 }
 ```
 
-Proofs are written as canonical JSON (RFC 8785) and read from any valid JSON layout. Any incompatible change to the format will bump `version` and ship with new test vectors.
+Shown indented and reordered for reading. Proofs are written as canonical JSON (RFC 8785) and read from any valid JSON layout. Any incompatible change to the format will bump `version` and ship with new test vectors.
 
 ### Performance
 
@@ -289,6 +304,8 @@ Proofs are written as canonical JSON (RFC 8785) and read from any valid JSON lay
 | Verifying a signature | Under 1 ms. |
 | Storage | About 8 KB per log entry, signature included. |
 | Full log audit | About 1 s per 100,000 entries. |
+
+Indicative figures, measured on one development machine; they vary with hardware. `seal file` audits the whole log while it holds the write lock, so with millions of entries a second writer can give up after its 30-second wait (exit 2). This is fine for a local log; the server (milestone 5) will cache subtrees.
 
 ## Roadmap
 
