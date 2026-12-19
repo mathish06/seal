@@ -48,7 +48,7 @@ src/seal/
   signers/   # interface Signer (Protocol) + SLH-DSA ; Ed25519 seulement pour les tests
   anchors/   # interface Anchor (Protocol) + OpenTimestamps + RFC 3161
   api/       # FastAPI : POST /seal, GET /proof/{id}, GET /tree-head, GET /consistency
-  cli.py     # Typer : seal file | verify | upgrade ; log_commands.py : seal log head | check
+  cli.py     # Typer : seal file | verify | upgrade ; log_commands.py : seal log head | check | key
   console.py # sorties terminal partagées (échappement, codes de sortie)
 verifier/    # vérificateur autonome, N'IMPORTE PAS le package seal
 web/         # page statique : hash côté navigateur + vérification
