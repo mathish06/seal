@@ -11,13 +11,21 @@ import os
 import re
 import secrets
 import stat
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
 import rfc8785
 
+from seal.core.signature import PublicKey
 from seal.signers.errors import SignerError
-from seal.signers.slh_dsa import ALG, PUBLIC_KEY_SIZE, SECRET_KEY_SIZE, SlhDsaSigner
+from seal.signers.slh_dsa import (
+    ALG,
+    PUBLIC_KEY_SIZE,
+    SECRET_KEY_SIZE,
+    SlhDsaSigner,
+    verify_slh_dsa,
+)
 
 KEY_FORMAT: Final = "seal-private-key"
 KEY_VERSION: Final = 1
@@ -32,8 +40,28 @@ _NONBLOCK: Final = getattr(os, "O_NONBLOCK", 0)  # a named pipe does not block t
 
 
 def key_path(log_path: Path) -> Path:
-    """Where the private key of the log at `log_path` lives."""
-    return log_path.with_name(log_path.name + KEY_SUFFIX)
+    """Where the private key of the log at `log_path` lives: next to the file SQLite opens,
+    links resolved, as seal.log.store does."""
+    real = Path(os.path.realpath(log_path))
+    return real.with_name(real.name + KEY_SUFFIX)
+
+
+@dataclass(frozen=True, slots=True)
+class KeyFile:
+    """The SLH-DSA keys of the log at `log_path` (seal.log.keys.LogKeys)."""
+
+    log_path: Path
+
+    def verify(self, key: PublicKey, message: bytes, signature: bytes) -> bool:
+        return verify_slh_dsa(key, message, signature)
+
+    def create_signer(self) -> SlhDsaSigner:
+        signer = SlhDsaSigner.generate()
+        write_key_file(key_path(self.log_path), signer)
+        return signer
+
+    def load_signer(self) -> SlhDsaSigner:
+        return load_key_file(key_path(self.log_path))
 
 
 def write_key_file(path: Path, signer: SlhDsaSigner) -> None:
@@ -50,7 +78,7 @@ def write_key_file(path: Path, signer: SlhDsaSigner) -> None:
             stream.write(_encode(signer))
             stream.flush()
             os.fsync(stream.fileno())
-        os.link(temporary, path)  # atomic, and fails rather than overwrite a key
+        _publish(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
     _sync_directory(path.parent)
@@ -131,6 +159,18 @@ def _hex(value: object, size: int) -> bytes:
     if not isinstance(value, str) or len(value) != 2 * size or not _HEX.fullmatch(value):
         raise SignerError(_DAMAGED)
     return bytes.fromhex(value)
+
+
+def _publish(temporary: Path, path: Path) -> None:
+    """Give the key its name in one step, never over an existing file."""
+    try:
+        os.link(temporary, path)  # atomic, and fails rather than overwrite a key
+    except FileExistsError:
+        raise
+    except OSError:  # no hard links here, on exFAT for instance: a tiny race remains
+        if os.path.lexists(path):
+            raise FileExistsError from None
+        os.replace(temporary, path)
 
 
 def _sync_directory(directory: Path) -> None:

@@ -18,15 +18,20 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from fake_keys import KEYS, SUBPROCESS_PRELUDE
 from typer.testing import CliRunner
 
 from seal.cli import app
 from seal.core.merkle import leaf_hash, prefix_roots
 from seal.core.proof import TreeHead
+from seal.core.signature import sign_head
 from seal.log import guard
 from seal.log.errors import LogError
 from seal.log.log import Log
 from seal.log.store import LogStore
+
+# Logs built here are signed with Ed25519 (fake_keys.KEYS); the CLI uses SLH-DSA.
+pytestmark = pytest.mark.usefixtures("ed25519")
 
 NOW = datetime(2026, 12, 19, 9, 30, tzinfo=UTC)
 LEAVES = [leaf_hash(bytes([index])) for index in range(4)]
@@ -36,12 +41,12 @@ POSIX_ONLY = pytest.mark.skipif(os.name == "nt", reason="POSIX file types and lo
 
 
 def append(path: Path, leaf: bytes) -> None:
-    with Log.open(path, create=True) as log:
+    with Log.open(path, create=True, keys=KEYS) as log:
         log.append(leaf, NOW)
 
 
 def head_of(path: Path) -> TreeHead | None:
-    with Log.open(path, create=False) as log:
+    with Log.open(path, create=False, keys=KEYS) as log:
         return log.audited_head()
 
 
@@ -275,11 +280,14 @@ def test_pages_that_repeat_endlessly_do_not_hang(log: Path, tmp_path: Path, comm
 def build_log(path: Path, count: int) -> None:
     """A genuine log of `count` entries, written in one transaction."""
     leaves = [leaf_hash(index.to_bytes(4, "big")) for index in range(count)]
+    signer = KEYS.load_signer()
     with LogStore(path, create=True) as store, store.transaction():
         store._db.set_progress_handler(None, 0)  # building the log is not under test
+        store.set_public_key(signer.public_key)
         for index, (leaf, root) in enumerate(zip(leaves, prefix_roots(leaves), strict=True)):
             store.add_leaf(index, leaf)
-            store.add_head(TreeHead(tree_size=index + 1, root_hash=root, timestamp=NOW))
+            head = TreeHead(tree_size=index + 1, root_hash=root, timestamp=NOW)
+            store.add_head(sign_head(signer, head))
 
 
 def test_the_work_limit_leaves_room_for_a_large_log(tmp_path: Path) -> None:
@@ -295,7 +303,7 @@ def test_the_work_limit_leaves_room_for_a_large_log(tmp_path: Path) -> None:
 
 def test_the_work_limit_is_renewed_for_each_operation(tmp_path: Path) -> None:
     """One connection kept open for many appends must not run out of budget."""
-    with Log.open(tmp_path / "log.db", create=True) as log:
+    with Log.open(tmp_path / "log.db", create=True, keys=KEYS) as log:
         for index in range(400):  # about 4 times the budget of one operation, in total
             log.append(leaf_hash(index.to_bytes(4, "big")), NOW)
         assert log.audited_head() is not None
@@ -352,7 +360,7 @@ def test_waiting_for_another_writer_is_not_work(log: Path, monkeypatch: pytest.M
 
 
 def test_sqlite_is_hardened_for_untrusted_files(log: Path) -> None:
-    with Log.open(log, create=False) as opened:
+    with Log.open(log, create=False, keys=KEYS) as opened:
         db = opened._store._db
         assert db.execute("PRAGMA trusted_schema").fetchone() == (0,)
         assert db.execute("PRAGMA cell_size_check").fetchone() == (1,)
@@ -372,13 +380,15 @@ with closing(sqlite3.connect(sys.argv[1])) as connection:
         connection.execute(f"CREATE VIEW v{number} AS SELECT {columns}")
     connection.commit()
 """
-OPEN_AND_MEASURE = """
+OPEN_AND_MEASURE = (
+    SUBPROCESS_PRELUDE
+    + """
 import re, sys
 from pathlib import Path
 from seal.log.errors import LogError
 from seal.log.log import Log
 try:
-    Log.open(Path(sys.argv[1]), create=False)
+    Log.open(Path(sys.argv[1]), create=False, keys=KEYS)
     print("opened")
 except LogError as error:
     print(error)
@@ -386,6 +396,7 @@ except LogError as error:
 status = Path("/proc/self/status").read_text()
 print(re.search(r"VmHWM:\\s+(\\d+) kB", status).group(1))
 """
+)
 
 
 def python(script: str, *args: object) -> str:

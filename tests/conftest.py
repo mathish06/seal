@@ -1,23 +1,21 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Shared fixtures: a private log per test, one valid proof as a Proof and as JSON, and
-a fast Ed25519 signer for the tests that do not need SLH-DSA itself."""
+fast Ed25519 signers (see fake_keys) for the tests that do not need SLH-DSA itself."""
 
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from fake_keys import ED25519, ED25519_SIZES, Ed25519Signer, verify_ed25519
 
 from seal.core.digests import hash_chunks
 from seal.core.merkle import leaf_hash
 from seal.core.proof import SIGNATURE_ALGORITHMS, LogEntry, Proof, Subject, TreeHead
-from seal.core.signature import PublicKey, TrustedKey
-from seal.log.store import _SCHEMA
+from seal.core.signature import TrustedKey
+from seal.log.schema import SCHEMA
 
 SALT = bytes(range(32))
 CONTENT = b"hello world"
@@ -85,6 +83,8 @@ _GUARDS = (
     "leaves_are_final_delete",
     "heads_are_final_update",
     "heads_are_final_delete",
+    "meta_is_final_update",
+    "meta_is_final_delete",
 )
 
 
@@ -101,7 +101,7 @@ def _tamper(path: Path, *statements: tuple[str, tuple[object, ...]]) -> None:
             db.execute(f"DROP TRIGGER {name}")
         for sql, parameters in statements:
             db.execute(sql, parameters)
-        db.executescript(_SCHEMA)
+        db.executescript(SCHEMA)
     db.close()
 
 
@@ -111,39 +111,11 @@ def tamper() -> Tamper:
     return _tamper
 
 
-# Ed25519 signs in microseconds, SLH-DSA in a third of a second: tests that are about
-# what is signed, not how, use it. Seal itself never accepts it (see the ed25519 fixture).
-ED25519 = "ed25519"
-
-
-@dataclass(frozen=True, slots=True)
-class Ed25519Signer:
-    """A Signer for tests. The seed is fixed, so that signatures are reproducible."""
-
-    seed: bytes
-
-    @property
-    def public_key(self) -> PublicKey:
-        private = Ed25519PrivateKey.from_private_bytes(self.seed)
-        return PublicKey(alg=ED25519, key=private.public_key().public_bytes_raw())
-
-    def sign(self, message: bytes) -> bytes:
-        return Ed25519PrivateKey.from_private_bytes(self.seed).sign(message)
-
-
-def verify_ed25519(key: PublicKey, message: bytes, signature: bytes) -> bool:
-    try:
-        Ed25519PublicKey.from_public_bytes(key.key).verify(signature, message)
-    except InvalidSignature:
-        return False
-    return True
-
-
 @pytest.fixture
 def ed25519(monkeypatch: pytest.MonkeyPatch) -> None:
     """Let the core accept Ed25519 during one test, with its 32-byte keys and 64-byte
     signatures. Outside such a test it is an unknown algorithm."""
-    monkeypatch.setitem(SIGNATURE_ALGORITHMS, ED25519, (32, 64))
+    monkeypatch.setitem(SIGNATURE_ALGORITHMS, ED25519, ED25519_SIZES)
 
 
 @pytest.fixture

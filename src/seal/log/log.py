@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The log: an RFC 9162 Merkle tree that only grows, with a tree head after each append."""
+"""The log: an RFC 9162 Merkle tree that only grows, with a signed tree head after each
+append."""
 
 import hmac
 from collections.abc import Callable
@@ -17,7 +18,9 @@ from seal.core.merkle import (
     verify_consistency,
 )
 from seal.core.proof import LogEntry, TreeHead
+from seal.core.signature import PublicKey, Signer, sign_head
 from seal.log.errors import InconsistentLogError, LogError
+from seal.log.keys import LogKeys, check_signed, signing_key
 from seal.log.store import LogStore
 
 
@@ -28,20 +31,44 @@ class Log:
     linear in the size of the log. Fine for a local log; a server will cache subtrees.
     """
 
-    def __init__(self, store: LogStore, clock: Callable[[], datetime] | None = None) -> None:
+    def __init__(
+        self, store: LogStore, keys: LogKeys, clock: Callable[[], datetime] | None = None
+    ) -> None:
         self._store = store
+        self._keys = keys
         self._clock = clock or _now
+        self._signer: Signer | None = None
 
     @classmethod
-    def open(cls, path: Path, *, create: bool) -> Self:
-        return cls(LogStore(path, create=create))
+    def open(cls, path: Path, *, create: bool, keys: LogKeys) -> Self:
+        """Open a log. With `create`, it is created if needed, with its key, and loads its
+        private key at once: a missing or foreign key is reported before any work."""
+        log = cls(LogStore(path, create=create), keys)
+        if create:
+            try:
+                log._signer = signing_key(log._store, keys)
+            except BaseException:
+                log.close()
+                raise
+        return log
+
+    def public_key(self) -> PublicKey | None:
+        """The key of the log as recorded in it, None for a log never written to.
+
+        Trust it only as much as the file: compare it with a copy kept elsewhere.
+        """
+        return self._store.public_key()
 
     def append(self, leaf_hash: bytes, timestamp: datetime | None = None) -> LogEntry:
         """Add a leaf and publish the new tree head, both or neither.
 
         The time is read once the write lock is held: a writer that waited for another one
-        cannot record a time earlier than the head published before it.
+        cannot record a time earlier than the head published before it. The head is signed
+        under the lock too, so that no other head can come between.
         """
+        if self._signer is None:
+            self._signer = signing_key(self._store, self._keys)
+        signer = self._signer
         with self._store.transaction():
             moment = timestamp or self._clock()
             previous = self._store.latest_head()
@@ -56,7 +83,10 @@ class Log:
             index = len(leaves)
             self._store.add_leaf(index, leaf_hash)
             leaves.append(leaf_hash)
-            head = TreeHead(tree_size=index + 1, root_hash=merkle_root(leaves), timestamp=moment)
+            head = sign_head(
+                signer,
+                TreeHead(tree_size=index + 1, root_hash=merkle_root(leaves), timestamp=moment),
+            )
             self._store.add_head(head)
             if not _same_head(self._store.head(head.tree_size), head):
                 # A trigger can silently drop a row (RAISE(IGNORE)): never hand out a proof
@@ -67,6 +97,7 @@ class Log:
             leaf_hash=leaf_hash,
             inclusion_path=inclusion_path(leaves, index),
             tree_head=head,
+            log_id=signer.public_key.log_id,
         )
 
     def head(self, tree_size: int | None = None) -> TreeHead | None:
@@ -94,7 +125,8 @@ class Log:
         A stored head is only a row: whoever controls the file can rewrite it. Every head
         is recomputed from the leaves, their sizes and times must follow each other, and
         no leaf may be missing. This catches a log that contradicts itself; a log rewritten
-        coherently, heads included, is only caught by check() and a head kept elsewhere.
+        coherently, heads included, is caught by the signatures of the head returned and of
+        the latest one, unless whoever rewrote it also holds the private key.
         """
         with self._store.snapshot():
             current = self._store.latest_head()
@@ -103,10 +135,13 @@ class Log:
                 return None
             # Audit before anything else: a proof naming a deleted latest head must be
             # reported as a rewritten log, not as a proof from somewhere else.
-            self._audited_leaves(current)
+            key = self._audited_key(current)
             if tree_size > current.tree_size:
                 return None
-            return self._store.head(tree_size)
+            head = self._store.head(tree_size)
+            if head is not None:
+                check_signed(head, key, self._keys)
+            return head
 
     def consistency_proof(self, old_size: int, new_size: int) -> tuple[bytes, ...]:
         if not 0 <= old_size <= new_size:
@@ -118,8 +153,9 @@ class Log:
 
         old_size and old_root must come from outside the log, for instance noted down after
         an earlier seal: the log cannot vouch for its own past. Every stored head is also
-        checked against the leaves, so a rewritten head or date is caught even without a
-        kept head of that size. Returns the current head, None for an empty log.
+        checked against the leaves, and its signature against the key of the log, so a
+        rewritten head or date is caught even without a kept head of that size. Returns the
+        current head, None for an empty log.
         """
         with self._store.snapshot():
             return self._check(old_size, old_root)
@@ -137,6 +173,7 @@ class Log:
         if current.tree_size < old_size:
             raise InconsistentLogError("the log is smaller than the tree head you kept")
         leaves = self._audited_leaves(current)
+        self._check_every_signature()
         try:
             verify_consistency(
                 old_size,
@@ -155,10 +192,30 @@ class Log:
             raise InconsistentLogError("the log has leaves but no tree head")
         return []
 
+    def _audited_key(self, current: TreeHead) -> PublicKey:
+        """Audit the log, and return its key."""
+        self._audited_leaves(current)
+        return self._key()
+
+    def _key(self) -> PublicKey:
+        key = self._store.public_key()
+        if key is None:
+            raise InconsistentLogError("the log has tree heads but no key")
+        return key
+
+    def _check_every_signature(self) -> None:
+        """A second pass, after _audited_leaves: a head that breaks the structure of the
+        log is reported as such, not as a bad signature."""
+        key = self._key()
+        for head in self._store.heads():
+            check_signed(head, key, self._keys)
+
     def _audited_leaves(self, current: TreeHead) -> list[bytes]:
         """Return the leaves after checking every stored head against them, in one pass.
 
-        With one head per append, the heads must be exactly sizes 1 to the latest one.
+        With one head per append, the heads must be exactly sizes 1 to the latest one. Only
+        the signature of the latest head is checked: at under a millisecond each, checking
+        them all is for check(), not for every append to a large log.
         """
         count, size = self._store.leaf_count(), self._store.size()
         if count != current.tree_size or size != current.tree_size:
@@ -176,6 +233,7 @@ class Log:
             if previous_time is not None and head.timestamp < previous_time:
                 raise InconsistentLogError("a tree head is older than the one before it")
             previous_time = head.timestamp
+        check_signed(current, self._key(), self._keys)
         return leaves
 
     def close(self) -> None:
@@ -198,10 +256,12 @@ def _now() -> datetime:
 
 
 def _same_head(stored: TreeHead | None, written: TreeHead) -> bool:
-    if stored is None:
+    if stored is None or stored.signature is None or written.signature is None:
         return False
     same_root = hmac.compare_digest(stored.root_hash, written.root_hash)
-    return same_root and (stored.tree_size, stored.timestamp) == (
-        written.tree_size,
-        written.timestamp,
+    same_signature = hmac.compare_digest(stored.signature.value, written.signature.value)
+    return (
+        same_root
+        and same_signature
+        and (stored.tree_size, stored.timestamp) == (written.tree_size, written.timestamp)
     )

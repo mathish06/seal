@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Command line with the log: sealing into it, verifying against it, checking it."""
 
+import json
 import re
 import sqlite3
 from collections.abc import Callable
@@ -17,6 +18,7 @@ from seal.core.merkle import leaf_hash, merkle_root
 from seal.core.proof import LogEntry
 from seal.core.sealing import build_proof
 from seal.log.log import Log
+from seal.signers.key_file import KeyFile, key_path
 
 runner = CliRunner()
 SALT = bytes(range(32))
@@ -59,7 +61,7 @@ def test_each_seal_is_a_new_entry_of_the_log(tmp_path: Path, private_log: Path) 
         proof = decode_proof(path.with_name(path.name + ".seal.json").read_bytes())
         assert proof.log.leaf_index == index
         assert proof.log.tree_head.tree_size == index + 1
-    with Log.open(private_log, create=False) as log:
+    with Log.open(private_log, create=False, keys=KeyFile(private_log)) as log:
         head = log.head()
         assert head is not None
         assert head.tree_size == 3
@@ -71,13 +73,37 @@ def test_the_log_path_can_be_chosen(tmp_path: Path) -> None:
     chosen = tmp_path / "elsewhere" / "my.db"
 
     assert run("file", path, "--log", chosen).exit_code == 0
-    with Log.open(chosen, create=False) as log:
+    with Log.open(chosen, create=False, keys=KeyFile(chosen)) as log:
         head = log.head()
         assert head is not None
         assert head.tree_size == 1
 
 
-def test_a_proof_from_a_larger_log_needs_the_log(three: list[Path], private_log: Path) -> None:
+def proof_file(path: Path) -> Path:
+    return path.with_name(path.name + ".seal.json")
+
+
+def unsigned(path: Path) -> None:
+    """Remove the signature from the proof of `path`, as anyone holding the proof can."""
+    document = json.loads(proof_file(path).read_bytes())
+    del document["log"]["log_id"], document["log"]["tree_head"]["signature"]
+    proof_file(path).write_text(json.dumps(document))
+
+
+def test_a_signed_proof_from_a_larger_log_needs_no_log(three: list[Path]) -> None:
+    """The signature vouches for the size of the log: the key alone is enough."""
+    result = run("verify", three[1])
+
+    assert result.exit_code == 0, result.output
+    assert "Entry 1 of the 2 entries signed by the log" in result.output
+    assert "whoever holds it could sign any date" in result.output
+
+
+def test_an_unsigned_proof_from_a_larger_log_needs_the_log(
+    three: list[Path], private_log: Path
+) -> None:
+    unsigned(three[1])
+
     result = run("verify", three[1])
 
     assert result.exit_code == 2
@@ -101,9 +127,21 @@ def test_verify_against_the_log(three: list[Path], private_log: Path) -> None:
 
         assert result.exit_code == 0, result.output
         assert result.output.startswith("VALID")
-        assert f"Entry {index} of the {index + 1} entries recorded in your log" in result.output
-        assert "trusted by you alone" in result.output
+        assert f"Entry {index} of the {index + 1} entries signed by the log" in result.output
+        assert "Your log holds this very tree head" in result.output
         assert "timestamp" not in result.output
+
+
+def test_an_unsigned_proof_is_still_checked_against_the_log(
+    three: list[Path], private_log: Path
+) -> None:
+    unsigned(three[1])
+
+    result = run("verify", three[1], "--log", private_log)
+
+    assert result.exit_code == 0, result.output
+    assert "Entry 1 of the 2 entries recorded in your log" in result.output
+    assert "trusted by you alone" in result.output
 
 
 def test_an_altered_file_is_still_altered_with_the_log(
@@ -169,7 +207,7 @@ def test_log_head_of_a_missing_log(tmp_path: Path) -> None:
 
 def test_log_head_of_an_empty_log(tmp_path: Path) -> None:
     empty = tmp_path / "empty.db"
-    Log.open(empty, create=True).close()
+    Log.open(empty, create=True, keys=KeyFile(empty)).close()
 
     result = run("log", "head", "--log", empty)
 
@@ -181,7 +219,7 @@ def test_log_head_shows_the_latest_head(three: list[Path], private_log: Path) ->
     result = run("log", "head")
 
     assert result.exit_code == 0
-    with Log.open(private_log, create=False) as log:
+    with Log.open(private_log, create=False, keys=KeyFile(private_log)) as log:
         head = log.head()
         assert head is not None
     assert head_of(result.output) == (3, head.root_hash.hex())
@@ -247,7 +285,7 @@ def test_a_forged_proof_against_a_rewritten_head_is_refused(
     forged_leaf = leaf_hash(digests.leaf_data())
     forged_root = merkle_root([leaf_a, forged_leaf])
     head = replace(stored.log.tree_head, root_hash=forged_root)
-    entry = LogEntry(1, forged_leaf, (leaf_a,), head)
+    entry = LogEntry(1, forged_leaf, (leaf_a,), head, stored.log.log_id)
     proof_path = tmp_path / "forged.txt.seal.json"
     proof_path.write_bytes(encode_proof(build_proof("forged.txt", SALT, digests, entry)))
     latest = head_of(run("log", "head").output)
@@ -268,6 +306,7 @@ def test_log_check_detects_a_replaced_log(
 ) -> None:
     kept = head_of(run("log", "head").output)
     private_log.unlink()
+    key_path(private_log).unlink()  # a new log, with a new key
     for n in range(5):
         seal(tmp_path, f"new-{n}.txt", f"new {n}".encode())
 
@@ -287,10 +326,11 @@ def test_log_check_rejects_a_negative_size(three: list[Path]) -> None:
     assert run("log", "check", "-1", "00" * 32).exit_code == 2
 
 
-def test_verify_says_that_a_coherent_rewrite_needs_a_kept_head(
+def test_a_coherent_rewrite_is_caught_by_the_signatures(
     tmp_path: Path, three: list[Path], private_log: Path, tamper: Tamper
 ) -> None:
-    """The documented limit: a log rewritten as a whole agrees with itself."""
+    """The limit of milestone 2: a log rewritten as a whole agreed with itself. Without
+    the private key, the forger cannot sign the heads again."""
     kept = head_of(run("log", "head").output)
     leaf_a = decode_proof(three[0].with_name("piece-0.pdf.seal.json").read_bytes()).log.leaf_hash
     stored = decode_proof(three[1].with_name("piece-1.pdf.seal.json").read_bytes())
@@ -298,12 +338,11 @@ def test_verify_says_that_a_coherent_rewrite_needs_a_kept_head(
     forged_file.write_bytes(b"never sealed")
     digests = hash_chunks(SALT, [b"never sealed"])
     forged_leaf = leaf_hash(digests.leaf_data())
-    with Log.open(private_log, create=False) as log:
+    with Log.open(private_log, create=False, keys=KeyFile(private_log)) as log:
         leaf_c = log.consistency_proof(2, 3)[-1]  # the third leaf, a full subtree of one
     leaves = [leaf_a, forged_leaf, leaf_c]
-    entry = LogEntry(
-        1, forged_leaf, (leaf_a,), replace(stored.log.tree_head, root_hash=merkle_root(leaves[:2]))
-    )
+    head = replace(stored.log.tree_head, root_hash=merkle_root(leaves[:2]))
+    entry = LogEntry(1, forged_leaf, (leaf_a,), head, stored.log.log_id)
     proof_path = tmp_path / "forged.txt.seal.json"
     proof_path.write_bytes(encode_proof(build_proof("forged.txt", SALT, digests, entry)))
     tamper(
@@ -314,10 +353,13 @@ def test_verify_says_that_a_coherent_rewrite_needs_a_kept_head(
     )
 
     verified = run("verify", forged_file, "--log", private_log)
+    alone = run("verify", forged_file)
     checked = run("log", "check", *kept)
 
-    assert verified.exit_code == 0
-    assert "seal log check" in verified.output
+    assert verified.exit_code == 1
+    assert "not signed by the key of the log" in verified.output
+    assert alone.exit_code == 2
+    assert "signature of the tree head is not valid" in alone.output
     assert checked.exit_code == 1
 
 
@@ -348,7 +390,7 @@ def test_a_deleted_leaf_makes_verify_fail_with_1(
 
 def test_check_of_an_empty_log_against_the_empty_tree(tmp_path: Path) -> None:
     empty = tmp_path / "empty.db"
-    Log.open(empty, create=True).close()
+    Log.open(empty, create=True, keys=KeyFile(empty)).close()
     empty_root = merkle_root([]).hex()
 
     assert run("log", "check", "0", empty_root, "--log", empty).exit_code == 0

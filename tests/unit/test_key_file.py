@@ -46,8 +46,17 @@ def document(key: SlhDsaSigner) -> dict[str, Any]:
     }
 
 
-def test_the_key_file_sits_next_to_the_log() -> None:
-    assert key_path(Path("/data/log.db")) == Path("/data/log.db.key")
+def test_the_key_file_sits_next_to_the_log(tmp_path: Path) -> None:
+    assert key_path(tmp_path / "log.db") == tmp_path.resolve() / "log.db.key"
+
+
+@posix_only
+def test_the_key_file_sits_next_to_the_file_the_log_links_to(tmp_path: Path) -> None:
+    """The key goes with the log SQLite really opens, not with a link to it."""
+    (tmp_path / "real").mkdir()
+    (tmp_path / "log.db").symlink_to(tmp_path / "real" / "log.db")
+
+    assert key_path(tmp_path / "log.db") == tmp_path.resolve() / "real" / "log.db.key"
 
 
 def test_a_key_file_round_trips(tmp_path: Path, key: SlhDsaSigner) -> None:
