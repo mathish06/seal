@@ -136,8 +136,10 @@ seal/
 │   ├── anchors/       # interface Anchor + OpenTimestamps + RFC 3161
 │   ├── api/           # FastAPI : /seal, /proof/{id}, /tree-head, /consistency
 │   ├── console.py     # sorties terminal partagées (échappement, codes de sortie)
+│   ├── files.py       # fichier à sceller ou vérifier : lecture par blocs, nom de la preuve
 │   ├── log_commands.py # seal log head | seal log check | seal log key
-│   └── cli.py         # seal file | verify | upgrade
+│   ├── verify_command.py # seal verify
+│   └── cli.py         # seal file | upgrade, et assemble les commandes
 ├── verifier/          # vérificateur autonome, sans dépendance au package
 ├── web/               # page statique : hash côté navigateur + vérification
 ├── tests/

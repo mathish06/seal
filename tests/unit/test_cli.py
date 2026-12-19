@@ -13,9 +13,10 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner, Result
 
-from seal.cli import CHUNK_SIZE, app, main, read_chunks
+from seal.cli import app, main
 from seal.core.codec import MAX_PROOF_SIZE, decode_proof, encode_proof
 from seal.core.errors import InvalidProofError
+from seal.files import CHUNK_SIZE, read_chunks
 from seal.log.log import Log
 from seal.signers.key_file import KeyFile
 
@@ -366,7 +367,7 @@ def test_an_oversized_proof_is_not_read_entirely(
         raise InvalidProofError("stop here")
 
     proof_of(sealed).write_bytes(b" " * (2 * MAX_PROOF_SIZE))
-    monkeypatch.setattr("seal.cli.decode_proof", record)
+    monkeypatch.setattr("seal.verify_command.decode_proof", record)
     run("verify", sealed)
 
     assert sizes == [MAX_PROOF_SIZE + 1]
@@ -381,7 +382,7 @@ def test_a_crash_is_not_reported_as_an_altered_file(
         raise RuntimeError(salt.hex())
 
     salt = decode_proof(proof_of(sealed).read_bytes()).subject.salt
-    monkeypatch.setattr("seal.cli.hash_chunks", crash)
+    monkeypatch.setattr("seal.verify_command.hash_chunks", crash)
     monkeypatch.setattr(sys, "argv", ["seal", "verify", str(sealed)])
     with pytest.raises(SystemExit) as caught:
         main()
