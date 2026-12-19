@@ -7,11 +7,14 @@ import pytest
 
 from seal.core.errors import InvalidProofError
 from seal.core.merkle import (
+    consistency_path,
     inclusion_path,
     leaf_hash,
     merkle_root,
     node_hash,
+    prefix_roots,
     split_point,
+    verify_consistency,
     verify_inclusion,
 )
 
@@ -60,6 +63,38 @@ CT_PATHS = [
         ],
     ),
     (2, 3, ["fac54203e7cc696cf0dfcb42c92a1d9dbaf70ad9e621f4bd8d98662f00e3c125"]),
+]
+
+
+# Published consistency proofs of the same project: (old size, new size, proof).
+CT_CONSISTENCY = [
+    (1, 1, []),
+    (
+        1,
+        8,
+        [
+            "96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7",
+            "5f083f0a1a33ca076a95279832580db3e0ef4584bdff1f54c8a360f50de3031e",
+            "6b47aaf29ee3c2af9af889bc1fb9254dabd31177f16232dd6aab035ca39bf6e4",
+        ],
+    ),
+    (
+        6,
+        8,
+        [
+            "0ebc5d3437fbe2db158b9f126a1d118e308181031d0a949f8dededebc558ef6a",
+            "ca854ea128ed050b41b35ffc1b87b8eb2bde461e9e3b5596ece6b9d5975a0ae0",
+            "d37ee418976dd95753c1c73862b9398fa2a2cf9b4ff0fdfe8b30cd95209614b7",
+        ],
+    ),
+    (
+        2,
+        5,
+        [
+            "5f083f0a1a33ca076a95279832580db3e0ef4584bdff1f54c8a360f50de3031e",
+            "bc1a0643b12e4d2d7c77918f44e0f4f79a838b6cf9ec5b5c283e1f4d88599e6b",
+        ],
+    ),
 ]
 
 
@@ -177,3 +212,122 @@ def test_a_path_alone_does_not_authenticate_the_tree_size() -> None:
     leaves = make_leaves(5)
 
     verify_inclusion(leaves[0], 0, 7, inclusion_path(leaves, 0), merkle_root(leaves))
+
+
+@pytest.mark.parametrize(("old_size", "new_size", "expected"), CT_CONSISTENCY)
+def test_consistency_proofs_match_certificate_transparency(
+    old_size: int, new_size: int, expected: list[str]
+) -> None:
+    leaves = CT_LEAVES[:new_size]
+    proof = consistency_path(leaves, old_size)
+
+    assert [element.hex() for element in proof] == expected
+    verify_consistency(
+        old_size, new_size, merkle_root(CT_LEAVES[:old_size]), merkle_root(leaves), proof
+    )
+
+
+def test_every_prefix_of_every_small_tree_is_consistent() -> None:
+    leaves = make_leaves(40)
+    for new_size in range(41):
+        for old_size in range(new_size + 1):
+            proof = consistency_path(leaves[:new_size], old_size)
+            old_root, new_root = merkle_root(leaves[:old_size]), merkle_root(leaves[:new_size])
+            verify_consistency(old_size, new_size, old_root, new_root, proof)
+
+
+def test_no_consistency_proof_for_a_larger_old_tree() -> None:
+    with pytest.raises(ValueError, match="old size"):
+        consistency_path(make_leaves(3), 4)
+
+
+def test_a_rewritten_old_entry_breaks_consistency() -> None:
+    """What the log is for: an old root, kept elsewhere, exposes any rewrite of the past."""
+    leaves = make_leaves(8)
+    old_root = merkle_root(leaves[:5])
+    rewritten = [*leaves[:2], leaf_hash(b"forged"), *leaves[3:]]
+
+    with pytest.raises(InvalidProofError):
+        verify_consistency(5, 8, old_root, merkle_root(rewritten), consistency_path(rewritten, 5))
+
+
+def test_a_reordered_log_breaks_consistency() -> None:
+    leaves = make_leaves(8)
+    old_root = merkle_root(leaves[:6])
+    reordered = [leaves[1], leaves[0], *leaves[2:]]
+
+    with pytest.raises(InvalidProofError):
+        verify_consistency(6, 8, old_root, merkle_root(reordered), consistency_path(reordered, 6))
+
+
+@pytest.mark.parametrize(("old_size", "new_size"), [(3, 2), (-1, 4)])
+def test_consistency_rejects_impossible_sizes(old_size: int, new_size: int) -> None:
+    root = merkle_root(make_leaves(1))
+    with pytest.raises(InvalidProofError, match="larger"):
+        verify_consistency(old_size, new_size, root, root, (root,))
+
+
+def test_consistency_rejects_hashes_that_are_not_32_bytes() -> None:
+    leaves = make_leaves(4)
+    proof = consistency_path(leaves, 3)
+    old_root, new_root = merkle_root(leaves[:3]), merkle_root(leaves)
+
+    with pytest.raises(InvalidProofError, match="32 bytes"):
+        verify_consistency(3, 4, old_root[:31], new_root, proof)
+    with pytest.raises(InvalidProofError, match="32 bytes"):
+        verify_consistency(3, 4, old_root, new_root, (*proof[:-1], proof[-1] + b"\x00"))
+
+
+def test_a_proof_is_needed_between_different_sizes() -> None:
+    leaves = make_leaves(5)
+    with pytest.raises(InvalidProofError, match="empty"):
+        verify_consistency(3, 5, merkle_root(leaves[:3]), merkle_root(leaves), ())
+
+
+def test_equal_sizes_need_equal_roots_and_no_proof() -> None:
+    leaves = make_leaves(5)
+    root = merkle_root(leaves)
+
+    verify_consistency(5, 5, root, root, ())
+    with pytest.raises(InvalidProofError, match="new root"):
+        verify_consistency(5, 5, merkle_root(leaves[:4]), root, ())
+    with pytest.raises(InvalidProofError, match="must be empty"):
+        verify_consistency(5, 5, root, root, (root,))
+
+
+def test_the_empty_tree_is_a_prefix_of_every_tree() -> None:
+    leaves = make_leaves(5)
+    empty_root = merkle_root([])
+
+    verify_consistency(0, 5, empty_root, merkle_root(leaves), ())
+    verify_consistency(0, 0, empty_root, empty_root, ())
+    with pytest.raises(InvalidProofError, match="empty tree"):
+        verify_consistency(0, 5, merkle_root(leaves[:1]), merkle_root(leaves), ())
+    with pytest.raises(InvalidProofError, match="new root"):
+        verify_consistency(0, 0, empty_root, merkle_root(leaves), ())
+
+
+def test_a_consistency_path_one_element_too_long_is_rejected_as_such() -> None:
+    """RFC 9162 stops as soon as the path outlasts the tree, before comparing roots."""
+    leaves = make_leaves(8)
+    proof = consistency_path(leaves, 6)
+    old_root, new_root = merkle_root(leaves[:6]), merkle_root(leaves)
+
+    with pytest.raises(InvalidProofError, match="too long"):
+        verify_consistency(6, 8, old_root, new_root, (*proof, proof[-1]))
+
+
+def test_a_consistency_path_one_element_too_short_is_rejected_as_such() -> None:
+    leaves = make_leaves(8)
+    proof = consistency_path(leaves, 6)
+    old_root, new_root = merkle_root(leaves[:6]), merkle_root(leaves)
+
+    with pytest.raises(InvalidProofError, match="too short"):
+        verify_consistency(6, 8, old_root, new_root, proof[:-1])
+
+
+def test_prefix_roots_match_the_root_of_every_prefix() -> None:
+    leaves = make_leaves(70)
+
+    assert list(prefix_roots(leaves)) == [merkle_root(leaves[:n]) for n in range(1, 71)]
+    assert list(prefix_roots([])) == []

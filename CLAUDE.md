@@ -48,7 +48,8 @@ src/seal/
   signers/   # interface Signer (Protocol) + SLH-DSA ; Ed25519 seulement pour les tests
   anchors/   # interface Anchor (Protocol) + OpenTimestamps + RFC 3161
   api/       # FastAPI : POST /seal, GET /proof/{id}, GET /tree-head, GET /consistency
-  cli.py     # Typer : seal file | verify | upgrade | log-head
+  cli.py     # Typer : seal file | verify | upgrade ; log_commands.py : seal log head | check
+  console.py # sorties terminal partagées (échappement, codes de sortie)
 verifier/    # vérificateur autonome, N'IMPORTE PAS le package seal
 web/         # page statique : hash côté navigateur + vérification
 tests/unit/  tests/property/  tests/vectors/
@@ -99,12 +100,14 @@ Dépendances entre modules : `core` ← `log` ← `api`/`cli` ; `signers` et `an
 
 ## Jalon en cours
 
-**Jalon 1 — Core** : double empreinte salée en streaming, Merkle tree RFC 9162 maison, preuves d'inclusion, format de preuve v1 (JSON canonique), CLI minimale `seal file` / `verify` en local (sans journal persistant, sans signature, sans ancrage).
-Fini quand : `seal file` puis `verify` passent, les tests property tournent, les vecteurs de test sont figés, la CI est verte.
+**Jalon 2 — Journal** : journal append-only SQLite local (`src/seal/log/`), une tête de journal par ajout dans la même transaction que la feuille, preuves de cohérence RFC 9162 §2.1.4, commandes `seal log head` et `seal log check`, `seal verify --log` pour les preuves d'un journal de plus d'une entrée.
+Fini quand : une réécriture simulée d'une ancienne entrée est détectée (`seal log check` sort avec 1), la CI est verte.
+
+Jalon 1 (Core) : terminé et fusionné.
 
 ## Décisions ouvertes — ne pas trancher seul
 
 - Nom du projet (« Seal » provisoire).
-- Fréquence de publication des têtes de journal (par lot ou à chaque dépôt).
+- Fréquence de publication des têtes de journal sur le serveur (jalon 5) ; le journal local publie une tête à chaque ajout.
 - Gestion et rotation de la clé SLH-DSA du journal.
 - Second vérificateur dans un autre langage (Go ou Rust).

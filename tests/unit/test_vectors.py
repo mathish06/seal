@@ -14,7 +14,14 @@ import pytest
 from seal.core.codec import decode_proof, encode_proof
 from seal.core.digests import hash_chunks
 from seal.core.errors import FileMismatchError, InvalidProofError, UnsupportedVersionError
-from seal.core.merkle import inclusion_path, leaf_hash, merkle_root, verify_inclusion
+from seal.core.merkle import (
+    consistency_path,
+    inclusion_path,
+    leaf_hash,
+    merkle_root,
+    verify_consistency,
+    verify_inclusion,
+)
 from seal.core.sealing import verify_proof
 
 VECTORS = Path(__file__).parents[1] / "vectors"
@@ -33,6 +40,8 @@ def load(name: str) -> dict[str, Any]:
 
 
 def name_of(case: Case) -> str:
+    if "old_size" in case and "reason" not in case:
+        return f"{case['old_size']}->{case['new_size']}"
     return str(
         case.get("name") or case.get("reason") or f"{case['leaf_index']}/{case['tree_size']}"
     )
@@ -85,6 +94,32 @@ def test_valid_inclusion(case: Case) -> None:
 def test_invalid_inclusion(case: Case) -> None:
     with pytest.raises(InvalidProofError):
         check_inclusion(case)
+
+
+def check_consistency(case: Case) -> None:
+    verify_consistency(
+        case["old_size"],
+        case["new_size"],
+        bytes.fromhex(case["old_root"]),
+        bytes.fromhex(case["new_root"]),
+        [bytes.fromhex(element) for element in case["consistency_path"]],
+    )
+
+
+@pytest.mark.parametrize("case", load("merkle.json")["valid_consistency"], ids=name_of)
+def test_valid_consistency(case: Case) -> None:
+    data = load("merkle.json")["leaf_data"][: case["new_size"]]
+    leaves = [leaf_hash(bytes.fromhex(item)) for item in data]
+    proof = consistency_path(leaves, case["old_size"])
+
+    assert [element.hex() for element in proof] == case["consistency_path"]
+    check_consistency(case)
+
+
+@pytest.mark.parametrize("case", load("merkle.json")["invalid_consistency"], ids=name_of)
+def test_invalid_consistency(case: Case) -> None:
+    with pytest.raises(InvalidProofError):
+        check_consistency(case)
 
 
 @pytest.mark.parametrize("case", load("proofs_valid.json")["cases"], ids=name_of)

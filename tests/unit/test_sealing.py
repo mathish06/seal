@@ -4,6 +4,7 @@
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -11,8 +12,8 @@ from seal.core.codec import decode_proof, encode_proof
 from seal.core.digests import FileDigests, hash_chunks
 from seal.core.errors import FileMismatchError, InvalidProofError, SealError
 from seal.core.merkle import inclusion_path, leaf_hash, merkle_root
-from seal.core.proof import LogEntry, Proof, Subject, TreeHead
-from seal.core.sealing import seal_digests, verify_proof
+from seal.core.proof import LogEntry, Proof, TreeHead
+from seal.core.sealing import build_proof, seal_digests, verify_proof
 
 SALT = bytes(range(32))
 CONTENT = b"hello world"
@@ -129,17 +130,88 @@ def test_one_matching_digest_is_not_enough(proof: Proof, field: str) -> None:
         verify_proof(proof, half_forged)
 
 
-@pytest.mark.parametrize("index", [0, 1])
-def test_proofs_from_a_larger_log_wait_for_signed_tree_heads(index: int) -> None:
-    """The path is valid, but nothing vouches for the tree size before milestone 3."""
+def proof_in_log(index: int, size: int = 3) -> tuple[Proof, TreeHead]:
+    """A proof for entry `index` of a log whose other entries are other files."""
     digests = hash_chunks(SALT, [CONTENT])
-    leaf = leaf_hash(digests.leaf_data())
-    leaves = [leaf, leaf]
-    head = TreeHead(tree_size=2, root_hash=merkle_root(leaves), timestamp=SEALED_AT)
-    proof = Proof(
-        subject=Subject(filename="a", salt=SALT, digests=digests),
-        log=LogEntry(index, leaf, inclusion_path(leaves, index), head),
-    )
+    leaves = [leaf_hash(bytes([n]) * 64) for n in range(size)]
+    leaves[index] = leaf_hash(digests.leaf_data())
+    head = TreeHead(tree_size=size, root_hash=merkle_root(leaves), timestamp=SEALED_AT)
+    entry = LogEntry(index, leaves[index], inclusion_path(leaves, index), head)
+    return build_proof("a", SALT, digests, entry), head
 
-    with pytest.raises(InvalidProofError, match="single-entry"):
-        verify_proof(proof, digests)
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_proofs_from_a_larger_log_need_a_trusted_head(index: int) -> None:
+    """The path is valid, but nothing in the proof vouches for the tree size."""
+    proof, _ = proof_in_log(index)
+
+    with pytest.raises(InvalidProofError, match="trusted tree head"):
+        verify_proof(proof, proof.subject.digests)
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+def test_a_trusted_head_lets_a_larger_log_verify(index: int) -> None:
+    proof, head = proof_in_log(index)
+
+    verify_proof(proof, hash_chunks(SALT, [CONTENT]), trusted_head=head)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"tree_size": 4},
+        {"root_hash": bytes(32)},
+        {"timestamp": SEALED_AT.replace(second=1)},
+    ],
+    ids=["size", "root", "timestamp"],
+)
+def test_a_different_trusted_head_is_rejected(change: dict[str, Any]) -> None:
+    proof, head = proof_in_log(1)
+
+    with pytest.raises(InvalidProofError, match="trusted"):
+        verify_proof(proof, proof.subject.digests, trusted_head=replace(head, **change))
+
+
+def test_a_trusted_head_does_not_excuse_an_altered_file() -> None:
+    proof, head = proof_in_log(2)
+
+    with pytest.raises(FileMismatchError):
+        verify_proof(proof, hash_chunks(SALT, [b"hello worle"]), trusted_head=head)
+
+
+def test_a_log_entry_of_another_file_cannot_build_a_proof() -> None:
+    proof, _ = proof_in_log(1)
+    other = hash_chunks(SALT, [b"another one"])
+
+    with pytest.raises(InvalidProofError, match="does not belong"):
+        build_proof("a", SALT, other, proof.log)
+
+
+def test_a_log_entry_with_a_wrong_path_cannot_build_a_proof() -> None:
+    proof, _ = proof_in_log(1)
+    broken = replace(proof.log, inclusion_path=tuple(reversed(proof.log.inclusion_path)))
+
+    with pytest.raises(InvalidProofError):
+        build_proof("a", SALT, proof.subject.digests, broken)
+
+
+@pytest.mark.parametrize(("index", "size"), [(0, 5), (3, 5), (4, 5), (6, 8)])
+def test_every_flipped_bit_is_rejected_against_a_trusted_head(index: int, size: int) -> None:
+    """With a trusted head, even the timestamp is checked: only the filename may change."""
+    proof, head = proof_in_log(index, size)
+    raw = encode_proof(proof)
+    accepted = 0
+    for position in range(len(raw) * 8):
+        flipped = bytearray(raw)
+        flipped[position // 8] ^= 1 << position % 8
+        try:
+            tampered = decode_proof(bytes(flipped))
+            # As seal verify does: the file is hashed with the salt the proof gives.
+            digests = hash_chunks(tampered.subject.salt, [CONTENT])
+            verify_proof(tampered, digests, trusted_head=head)
+        except SealError:
+            continue
+        accepted += 1
+        restored = replace(tampered, subject=replace(tampered.subject, filename="a"))
+        assert restored == proof, f"bit {position} altered an authenticated field"
+    assert accepted > 0
