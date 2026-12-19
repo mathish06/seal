@@ -5,6 +5,7 @@ The triggers refuse updates, deletions and gaps. They stop mistakes, not the own
 file, who can drop them: rewrites are caught by consistency proofs, not by SQLite.
 """
 
+import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -18,6 +19,7 @@ from seal.core.errors import InvalidProofError
 from seal.core.merkle import HASH_SIZE
 from seal.core.proof import TreeHead
 from seal.log.errors import InconsistentLogError, LogError
+from seal.log.guard import check_files, check_opened, harden, limit_schema, limit_work
 
 SCHEMA_VERSION = "1"
 # Seconds a writer waits for another one to finish, before giving up.
@@ -72,12 +74,19 @@ class LogStore:
         Reading uses a connection made query-only: no SQL can change the log, but SQLite
         can still roll back the journal of an append interrupted by a crash.
         """
+        # The checked path is the one SQLite opens: links resolved here, on every platform,
+        # so that the journal checked is the journal SQLite replays.
+        self._path = Path(os.path.realpath(path))
+        check_files(self._path)
         if create:
-            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            self._db = sqlite3.connect(path, timeout=BUSY_TIMEOUT, isolation_level=None)
+            self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self._db = sqlite3.connect(self._path, timeout=BUSY_TIMEOUT, isolation_level=None)
         else:
-            self._db = _connect_existing(path)
+            self._db = _connect_existing(self._path)
         try:
+            # Before the first statement, which replays the journal and loads the schema.
+            harden(self._db)
+            limit_schema(self._db)
             self._prepare(create=create)
         except Exception:
             self._db.close()
@@ -85,9 +94,13 @@ class LogStore:
 
     def _prepare(self, *, create: bool) -> None:
         try:
-            if create and not self._objects():
+            objects = self._objects()  # loads the schema, within the budget of limit_schema
+            limit_work(self._db, self._path)
+            if create and not objects:
                 self._create_schema()
             self._check_schema()
+            with self.snapshot():  # no writer can change the file during the check
+                check_opened(self._db, self._path)
         except sqlite3.DatabaseError as error:
             raise LogError(_describe(error)) from None
         except UnicodeDecodeError:
@@ -153,6 +166,7 @@ class LogStore:
         IMMEDIATE takes the write lock at once, so that two writers cannot both read the
         same size and then both try to append at the same index.
         """
+        limit_work(self._db, self._path)
         self._db.execute("BEGIN IMMEDIATE")
         try:
             yield
@@ -171,6 +185,7 @@ class LogStore:
         Without it, each query of an audit could see a different log, and an honest log
         being appended to would look rewritten.
         """
+        limit_work(self._db, self._path)
         self._db.execute("BEGIN")
         try:
             yield
@@ -323,6 +338,10 @@ def _describe(error: sqlite3.DatabaseError) -> str:
         return "the log cannot be read with these permissions"
     if name in {"SQLITE_BUSY", "SQLITE_LOCKED"}:
         return "the log is busy, try again"
+    if name == "SQLITE_INTERRUPT":  # see guard.limit_work
+        return "the log is damaged: reading it takes far too much work"
+    if name == "SQLITE_TOOBIG":
+        return "the log holds a value far larger than any seal writes"
     return "this file is not a seal log"
 
 

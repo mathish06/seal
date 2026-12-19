@@ -25,6 +25,7 @@ from seal.core.merkle import leaf_hash
 from seal.core.proof import LogEntry, Proof, TreeHead
 from seal.core.sealing import build_proof, verify_proof
 from seal.log.errors import InconsistentLogError, LogError
+from seal.log.guard import SIDE_FILE_SUFFIXES
 from seal.log_commands import LogPath, default_log_path, log_app, open_log
 
 CHUNK_SIZE = 1024 * 1024
@@ -55,6 +56,8 @@ def seal_file(
 ) -> None:
     """Seal a file: add it to the log and write a proof that it has not changed."""
     target = output or _default_proof_path(path)
+    if _is_side_file(target, log_path or default_log_path()):
+        fail(f"{printable(target.name)} is the name SQLite gives to a file next to the log")
     try:
         if target.exists():  # spares a long hash, but only _write_new_file is free of races
             raise FileExistsError
@@ -170,6 +173,23 @@ def read_chunks(path: Path) -> Iterator[bytes]:
 
 def _default_proof_path(path: Path) -> Path:
     return path.with_name(path.name + PROOF_SUFFIX)
+
+
+def _is_side_file(target: Path, log_file: Path) -> bool:
+    """Tell whether SQLite would take this file for the journal or the WAL of the log.
+
+    It would replay or delete it at the next opening, and the salt of the proof with it.
+    Names are compared as Windows and macOS do: case ignored, trailing dots and spaces too.
+    """
+    target, log = Path(os.path.realpath(target)), Path(os.path.realpath(log_file))
+    try:  # the same directory under another spelling, such as its case on macOS
+        same_directory = os.path.samefile(target.parent, log.parent)
+    except OSError:  # one of them does not exist yet
+        same_directory = os.path.normcase(target.parent) == os.path.normcase(log.parent)
+    if not same_directory:
+        return False
+    side_files = {(log.name + suffix).casefold() for suffix in SIDE_FILE_SUFFIXES}
+    return target.name.rstrip(". ").casefold() in side_files
 
 
 def _read_proof(path: Path) -> Proof:
