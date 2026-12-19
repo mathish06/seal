@@ -113,11 +113,13 @@ Règles :
 - Le sel reste dans la preuve, jamais dans le journal public.
 - Ce qui est ancré, c'est le `root_hash` d'une tête de journal ; un ancrage couvre toutes ses entrées.
 - L'ancrage OpenTimestamps passe de `pending` à `confirmed` via `seal upgrade`.
-- Tant que la signature (jalon 3) et les ancrages (jalon 4) ne sont pas vérifiables, une preuve qui contient `signature`, `log_id` ou `anchors` est **refusée** : un champ qu'on ne sait pas vérifier n'est jamais ignoré.
+- Tant que les ancrages (jalon 4) ne sont pas vérifiables, une preuve qui contient `anchors` est **refusée** : un champ qu'on ne sait pas vérifier n'est jamais ignoré.
+- `log_id` et `tree_head.signature` vont ensemble (tous deux ou aucun). Une preuve signée n'est jamais acceptée sans la clé publique de son journal, et une clé n'accepte jamais une preuve non signée. La CLI refuse une preuve non signée sauf avec `--allow-unsigned` : sans cela, le code de sortie 0 voudrait dire « signature vérifiée » pour une preuve et « rien de vérifié » pour une autre. `--key` et `--log` donnés ensemble doivent désigner le même journal.
 
 Valeurs acceptées en version 1 (toute autre valeur rend la preuve invalide) :
 - **Nom de fichier** : 1 à 255 caractères (points de code Unicode), en Unicode valide (sans surrogate isolé), sans `/`, `\` ni caractère nul, différent de `.` et `..`. C'est un nom, jamais un chemin.
-- **Hexadécimal** : minuscules uniquement, 64 chiffres pour les champs de 32 octets (sel, empreintes, hashes).
+- **Hexadécimal** : minuscules uniquement, de la taille exacte du champ : 64 chiffres pour les champs de 32 octets (sel, empreintes, hashes, `log_id`), 15 712 pour une signature SLH-DSA-SHA2-128s (7 856 octets).
+- **Algorithme de signature** : `slh-dsa-sha2-128s` uniquement ; tout autre nom rend la preuve invalide.
 - **Horodatage** : UTC à la seconde, sous la forme `2026-12-12T09:30:00Z`. Date et heure réelles : années 0001 à 9999, heures 00 à 23, secondes 00 à 59 (pas de seconde intercalaire).
 - **Entiers** : de 0 à 2^53 − 1, sans décimale ni exposant ; `-0` est refusé.
 - **Chemin d'inclusion** : 64 éléments maximum.
@@ -134,8 +136,10 @@ seal/
 │   ├── anchors/       # interface Anchor + OpenTimestamps + RFC 3161
 │   ├── api/           # FastAPI : /seal, /proof/{id}, /tree-head, /consistency
 │   ├── console.py     # sorties terminal partagées (échappement, codes de sortie)
-│   ├── log_commands.py # seal log head | seal log check
-│   └── cli.py         # seal file | verify | upgrade
+│   ├── files.py       # fichier à sceller ou vérifier : lecture par blocs, nom de la preuve
+│   ├── log_commands.py # seal log head | seal log check | seal log key
+│   ├── verify_command.py # seal verify
+│   └── cli.py         # seal file | upgrade, et assemble les commandes
 ├── verifier/          # vérificateur autonome, sans dépendance au package
 ├── web/               # page statique : hash côté navigateur + vérification
 ├── tests/
@@ -186,6 +190,18 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
 3. **Signatures** : interface Signer, SLH-DSA sur chaque tête.
    Fini quand : une tête altérée ou signée par une autre clé est rejetée.
 
+   Décisions prises pour ce jalon :
+   - **Ce qui est signé** : le JSON canonique (RFC 8785) de `{"format": "seal-tree-head", "version": 1, "alg", "log_id", "tree_size", "root_hash", "timestamp"}`, en SLH-DSA-SHA2-128s pur (FIPS 205, via liboqs) avec la chaîne de contexte `seal-tree-head-v1`. Le nom de format et le contexte empêchent qu'une signature serve à autre chose, le `log_id` qu'elle serve pour un autre journal. La signature est randomisée (« hedged ») et vérifiée par le signataire avant d'être utilisée.
+   - **`log_id`** = SHA-256(alg ‖ 0x00 ‖ clé publique) : une identité liée à la clé et à l'algorithme.
+   - **Format de preuve inchangé (`version: 1`)** : `log_id` et `tree_head.signature` y étaient réservés.
+   - **Vérification hors ligne** : `seal verify --key log.pub`, ou par défaut la clé du journal local. Une tête signée garantit taille, racine et horodatage : une preuve d'un journal de n entrées se vérifie sans `--log`. `seal log key` affiche la clé publique à transmettre ; la confiance vient de cette clé, obtenue par un autre canal que la preuve.
+   - **Une clé = un journal**, comme Certificate Transparency : la clé publique est inscrite dans `meta` à la création du journal, sous son verrou d'écriture, et des triggers interdisent de la changer ; un journal n'est jamais écrit avec une autre clé, et une clé restée sans son journal n'est pas réutilisée. Changer de clé, c'est ouvrir un nouveau journal : pas de rotation dans le format.
+   - **Clé privée du journal local** : fichier JSON `<journal>.key` non chiffré, `0600`, écrit par un fichier temporaire puis un lien physique (jamais à moitié, jamais remplacé), lu sans suivre de lien, refusé s'il appartient à un autre utilisateur ou si d'autres utilisateurs peuvent y accéder (POSIX), jamais affiché. Quiconque peut le lire peut signer pour le journal. Le chiffrement de la clé du serveur reste ouvert (jalon 5).
+   - **Schéma de journal v2** : une colonne `signature` par tête. Un journal v1 est refusé : signer ses têtes aujourd'hui les daterait d'aujourd'hui.
+   - **Audits** : chaque commande vérifie la signature de la dernière tête et de la tête demandée, `seal log check` celles de toutes les têtes, après la structure. L'audit de la structure ne lit pas les signatures (près de 8 Ko chacune). Un journal réécrit de façon cohérente par quelqu'un qui n'a pas la clé privée est désormais détecté sans tête conservée ailleurs.
+   - **liboqs** : la bibliothèque C est construite par `scripts/install-liboqs.sh` à un commit épinglé (0.17.0, SLH-DSA seul). Seal la cherche avant d'importer `liboqs-python`, qui sinon la téléchargerait et la compilerait d'elle-même, et refuse une autre version. Ed25519 (`cryptography`, dépendance de développement) ne sert qu'aux tests, comme signataire rapide ; seal ne l'accepte jamais.
+   - **Limite** : la date reste celle qu'affirme le détenteur de la clé ; seuls les ancrages (jalon 4) la rendront vérifiable par un tiers.
+
    **Étape « Publication »** (entre les jalons 3 et 4 ; le dépôt reste privé jusque-là), dans cet ordre :
    - `README.md` : pitch, GIF, schéma, threat model, usage, statut, avertissement « non audité » ;
    - `SECURITY.md` ;
@@ -210,5 +226,6 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
 - [ ] Nom du projet (« Seal » provisoire, probablement déjà pris sur PyPI et GitHub : à vérifier).
 - [ ] Fréquence de publication des têtes de journal sur le serveur (jalon 5) : par lot toutes les N minutes, ou à chaque dépôt comme le journal local.
 - [ ] Hash côté navigateur : SHA-256 via WebCrypto, BLAKE3 via WASM ; vérifier la taille du bundle.
-- [ ] Gestion de la clé SLH-DSA du journal : fichier chiffré en dev, rotation documentée dans le format.
+- [x] Gestion de la clé SLH-DSA du journal local (jalon 3) : fichier `0600` non chiffré à côté du journal ; une clé = un journal, pas de rotation dans le format.
+- [ ] Chiffrement de la clé SLH-DSA du serveur (jalon 5).
 - [ ] Langage du vérificateur autonome : Python seul, ou un second en Go ou Rust.

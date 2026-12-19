@@ -4,13 +4,22 @@
 import copy
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
-from seal.core.codec import MAX_PROOF_SIZE, decode_proof, encode_proof
+from seal.core.codec import (
+    MAX_PROOF_SIZE,
+    MAX_PUBLIC_KEY_SIZE,
+    decode_proof,
+    decode_public_key,
+    encode_proof,
+    encode_public_key,
+)
 from seal.core.errors import InvalidProofError, UnsupportedVersionError
 from seal.core.proof import Proof
+from seal.core.signature import PublicKey, Signer, sign_head
 
 Document = dict[str, Any]
 OBJECTS: list[tuple[str, ...]] = [
@@ -214,21 +223,11 @@ def test_other_formats_are_refused(document: Document) -> None:
         decode_proof(dump(document))
 
 
-@pytest.mark.parametrize(
-    ("path", "name", "value"),
-    [
-        ((), "anchors", []),
-        (("log",), "log_id", "ab" * 32),
-        (("log", "tree_head"), "signature", {"alg": "slh-dsa-sha2-128s", "value": "ab"}),
-    ],
-)
-def test_elements_of_later_milestones_are_refused(
-    document: Document, path: tuple[str, ...], name: str, value: object
-) -> None:
+def test_anchors_are_refused_until_they_can_be_checked(document: Document) -> None:
     """Accepting what cannot be checked yet would overstate what VALID means."""
-    at(document, path)[name] = value
+    document["anchors"] = []
 
-    with pytest.raises(InvalidProofError, match=f"{name}.*cannot be verified"):
+    with pytest.raises(InvalidProofError, match=r"anchors.*cannot be verified"):
         decode_proof(dump(document))
 
 
@@ -257,6 +256,17 @@ def test_hostile_or_foreign_input_is_rejected(raw: bytes) -> None:
         decode_proof(raw)
 
 
+@pytest.mark.parametrize("raw", [b"{", b"\xff", b'{"salt": "' + b"ab" * 32 + b'"'])
+def test_a_json_error_does_not_hang_on_to_the_document(raw: bytes) -> None:
+    """A decoding error holds the whole document, salt included: anything that walks
+    __context__, such as an error reporter, would find it."""
+    with pytest.raises(InvalidProofError, match="not valid JSON") as caught:
+        decode_proof(raw)
+
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None
+
+
 def test_input_size_is_bounded(document: Document) -> None:
     raw = dump(document)
 
@@ -273,3 +283,176 @@ def test_errors_do_not_reveal_the_salt(document: Document) -> None:
         with pytest.raises(InvalidProofError) as caught:
             decode_proof(raw)
         assert salt not in str(caught.value)
+
+
+SLH_DSA = "slh-dsa-sha2-128s"
+
+
+@pytest.fixture
+def signed(proof: Proof, signer: Signer) -> Proof:
+    head = sign_head(signer, proof.log.tree_head)
+    log = replace(proof.log, tree_head=head, log_id=signer.public_key.log_id)
+    return replace(proof, log=log)
+
+
+@pytest.fixture
+def signed_document(signed: Proof, document: Document) -> Document:
+    """The signed proof written by hand, independently of encode_proof."""
+    assert signed.log.log_id is not None
+    assert signed.log.tree_head.signature is not None
+    document["log"]["log_id"] = signed.log.log_id.hex()
+    document["log"]["tree_head"]["signature"] = {
+        "alg": "ed25519",
+        "value": signed.log.tree_head.signature.value.hex(),
+    }
+    return document
+
+
+def test_a_signed_proof_is_written_canonically_and_read_back(
+    signed: Proof, signed_document: Document
+) -> None:
+    expected = json.dumps(signed_document, sort_keys=True, separators=(",", ":"))
+
+    assert encode_proof(signed) == expected.encode()
+    assert decode_proof(encode_proof(signed)) == signed
+
+
+@pytest.mark.parametrize(
+    ("path", "name"), [(("log",), "log_id"), (("log", "tree_head"), "signature")]
+)
+def test_log_id_and_signature_are_both_present_or_both_absent(
+    signed_document: Document, path: tuple[str, ...], name: str
+) -> None:
+    del at(signed_document, path)[name]
+
+    with pytest.raises(InvalidProofError, match="go together"):
+        decode_proof(dump(signed_document))
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        (lambda signature: signature.update(alg="ed448"), "unknown signature algorithm"),
+        (lambda signature: signature.update(alg=SLH_DSA), "15712 lowercase"),
+        (lambda signature: signature.update(value=signature["value"][:-2]), "128 lowercase"),
+        (lambda signature: signature.update(value=signature["value"].upper()), "128 lowercase"),
+        (lambda signature: signature.update(note="x"), "unknown field"),
+        (lambda signature: signature.pop("alg"), "missing field"),
+        (lambda signature: signature.pop("value"), "missing field"),
+        (lambda signature: signature.update(alg=1), "alg must be a string"),
+    ],
+    ids=["unknown-alg", "relabelled", "short", "uppercase", "extra", "no-alg", "no-value", "int"],
+)
+def test_a_malformed_signature_is_rejected(
+    signed_document: Document, change: Callable[[Document], object], error: str
+) -> None:
+    change(signed_document["log"]["tree_head"]["signature"])
+
+    with pytest.raises(InvalidProofError, match=error):
+        decode_proof(dump(signed_document))
+
+
+@pytest.mark.parametrize(
+    ("field", "change"),
+    [
+        ("log_id", lambda document: document["log"].update(log_id=None)),
+        ("signature", lambda document: document["log"]["tree_head"].update(signature=None)),
+        (
+            "log_id",
+            lambda document: (
+                document["log"].update(log_id=None),
+                document["log"]["tree_head"].update(signature=None),
+            ),
+        ),
+    ],
+    ids=["log_id", "signature", "both"],
+)
+def test_null_is_not_a_way_to_leave_a_field_out(
+    signed_document: Document, field: str, change: Callable[[Document], object]
+) -> None:
+    """Two spellings of "unsigned" could be read differently by another verifier."""
+    change(signed_document)
+
+    with pytest.raises(InvalidProofError, match=f"{field} must be"):
+        decode_proof(dump(signed_document))
+
+
+@pytest.mark.parametrize("bad", ["ab" * 31, "ab" * 33, "AB" * 32, 1, None])
+def test_a_malformed_log_id_is_rejected(signed_document: Document, bad: object) -> None:
+    signed_document["log"]["log_id"] = bad
+
+    with pytest.raises(InvalidProofError, match="log_id"):
+        decode_proof(dump(signed_document))
+
+
+def test_ed25519_is_unknown_outside_the_tests_that_allow_it(document: Document) -> None:
+    document["log"]["log_id"] = "ab" * 32
+    document["log"]["tree_head"]["signature"] = {"alg": "ed25519", "value": "ab" * 64}
+
+    with pytest.raises(InvalidProofError, match="unknown signature algorithm"):
+        decode_proof(dump(document))
+
+
+def test_a_full_size_slh_dsa_signature_fits_in_a_proof(document: Document) -> None:
+    """7856 bytes, 15712 hex digits: well under the size limit of a proof file."""
+    document["log"]["log_id"] = "ab" * 32
+    document["log"]["tree_head"]["signature"] = {"alg": SLH_DSA, "value": "ab" * 7856}
+
+    decoded = decode_proof(dump(document))
+    assert decoded.log.tree_head.signature is not None
+    assert len(decoded.log.tree_head.signature.value) == 7856
+
+
+KEY = PublicKey(alg=SLH_DSA, key=bytes(range(32)))
+
+
+def key_document() -> Document:
+    return {
+        "format": "seal-public-key",
+        "version": 1,
+        "alg": SLH_DSA,
+        "public_key": KEY.key.hex(),
+        "log_id": KEY.log_id.hex(),
+    }
+
+
+def test_a_public_key_is_written_canonically_and_read_back() -> None:
+    expected = json.dumps(key_document(), sort_keys=True, separators=(",", ":"))
+
+    assert encode_public_key(KEY) == expected.encode()
+    assert decode_public_key(encode_public_key(KEY)) == KEY
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        (lambda key: key.update(log_id="ab" * 32), "does not match"),
+        (lambda key: key.update(public_key="ab" * 31), "public_key must be 64"),
+        (lambda key: key.update(alg="ed25519"), "unknown signature algorithm"),
+        (lambda key: key.update(format="seal-proof"), "format"),
+        (lambda key: key.update(secret_key="ab" * 64), "unknown field"),
+        (lambda key: key.pop("log_id"), "missing field"),
+    ],
+    ids=["other-log", "short-key", "unknown-alg", "other-format", "extra", "no-log-id"],
+)
+def test_a_malformed_public_key_is_rejected(
+    change: Callable[[Document], object], error: str
+) -> None:
+    document = key_document()
+    change(document)
+
+    with pytest.raises(InvalidProofError, match=error):
+        decode_public_key(dump(document))
+
+
+def test_a_public_key_of_another_version_is_refused() -> None:
+    with pytest.raises(UnsupportedVersionError):
+        decode_public_key(dump({**key_document(), "version": 2}))
+
+
+def test_a_public_key_file_is_small() -> None:
+    raw = dump(key_document())
+
+    decode_public_key(raw.ljust(MAX_PUBLIC_KEY_SIZE))
+    with pytest.raises(InvalidProofError, match="too large"):
+        decode_public_key(raw.ljust(MAX_PUBLIC_KEY_SIZE + 1))

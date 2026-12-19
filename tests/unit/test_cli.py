@@ -13,11 +13,21 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner, Result
 
-from seal.cli import CHUNK_SIZE, app, main, read_chunks
+from seal.cli import app, main
 from seal.core.codec import MAX_PROOF_SIZE, decode_proof, encode_proof
 from seal.core.errors import InvalidProofError
+from seal.files import CHUNK_SIZE, read_chunks
+from seal.log.log import Log
+from seal.signers.key_file import KeyFile
 
 runner = CliRunner()
+
+
+@pytest.fixture
+def log_ready(private_log: Path) -> None:
+    """Create the log and its key first, for tests that replace functions of os: the key
+    file is written with the same fsync, link and unlink as the proof."""
+    Log.open(private_log, create=True, keys=KeyFile(private_log)).close()
 
 
 def run(*args: object) -> Result:
@@ -65,7 +75,7 @@ def test_two_seals_of_one_file_use_different_salts(sealed: Path, tmp_path: Path)
 def test_verify_states_what_is_not_guaranteed(sealed: Path) -> None:
     output = run("verify", sealed).output
 
-    assert "guarantees neither the origin nor the date" in output
+    assert "whoever holds it could sign any date" in output
     assert "Not authenticated" in output
     assert "piece-12.pdf" in output
 
@@ -192,6 +202,7 @@ main()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+@pytest.mark.usefixtures("log_ready")
 def test_a_kill_during_the_write_leaves_no_partial_proof(tmp_path: Path) -> None:
     """SIGKILL runs no cleanup code, like a power cut: only an atomic write survives it."""
     path = tmp_path / "a.txt"
@@ -236,6 +247,7 @@ def test_sealing_works_without_hard_links(
         assert run("verify", path).exit_code == 0
 
 
+@pytest.mark.usefixtures("log_ready")
 def test_the_whole_proof_is_flushed_before_fsync(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -265,6 +277,7 @@ def test_without_hard_links_a_dangling_symlink_is_not_replaced(
     assert proof_of(path).is_symlink()
 
 
+@pytest.mark.usefixtures("log_ready")
 def test_a_failed_cleanup_is_a_warning_not_a_failed_seal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -283,6 +296,7 @@ def test_a_failed_cleanup_is_a_warning_not_a_failed_seal(
     assert run("verify", path).exit_code == 0
 
 
+@pytest.mark.usefixtures("log_ready")
 def test_a_failed_cleanup_does_not_hide_a_failed_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -353,7 +367,7 @@ def test_an_oversized_proof_is_not_read_entirely(
         raise InvalidProofError("stop here")
 
     proof_of(sealed).write_bytes(b" " * (2 * MAX_PROOF_SIZE))
-    monkeypatch.setattr("seal.cli.decode_proof", record)
+    monkeypatch.setattr("seal.verify_command.decode_proof", record)
     run("verify", sealed)
 
     assert sizes == [MAX_PROOF_SIZE + 1]
@@ -368,7 +382,7 @@ def test_a_crash_is_not_reported_as_an_altered_file(
         raise RuntimeError(salt.hex())
 
     salt = decode_proof(proof_of(sealed).read_bytes()).subject.salt
-    monkeypatch.setattr("seal.cli.hash_chunks", crash)
+    monkeypatch.setattr("seal.verify_command.hash_chunks", crash)
     monkeypatch.setattr(sys, "argv", ["seal", "verify", str(sealed)])
     with pytest.raises(SystemExit) as caught:
         main()

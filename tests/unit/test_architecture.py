@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The core stays pure: no I/O modules and no dependency on the rest of seal."""
+"""The core stays pure: no I/O modules and no dependency on the rest of seal. Signers
+depend on the core only: the log and the CLI receive them, never the reverse."""
 
 import ast
 from pathlib import Path
@@ -7,8 +8,10 @@ from pathlib import Path
 import pytest
 
 import seal.core
+import seal.signers
 
 CORE_FILES = sorted(Path(seal.core.__file__).parent.glob("**/*.py"))
+SIGNER_FILES = sorted(Path(seal.signers.__file__).parent.glob("**/*.py"))
 ALLOWED_IMPORTS = {
     "blake3",
     "collections",
@@ -46,3 +49,10 @@ def test_core_never_opens_files_or_prints(path: Path) -> None:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
     assert names.isdisjoint({"open", "print", "input", "eval", "exec", "__import__"})
+
+
+@pytest.mark.parametrize("path", SIGNER_FILES, ids=lambda path: path.name)
+def test_signers_depend_on_the_core_only(path: Path) -> None:
+    for module in imported_modules(ast.parse(path.read_text(encoding="utf-8"))):
+        if module.split(".")[0] == "seal":
+            assert module.startswith(("seal.core.", "seal.signers.")), module

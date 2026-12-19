@@ -6,6 +6,7 @@ wrong, not the vector: changing a vector means releasing a new proof version.
 """
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,10 @@ from seal.core.merkle import (
     verify_consistency,
     verify_inclusion,
 )
+from seal.core.proof import Signature, TreeHead
 from seal.core.sealing import verify_proof
+from seal.core.signature import PublicKey, check_head_signature, tree_head_message
+from seal.signers.slh_dsa import CONTEXT, trusted, verify_slh_dsa
 
 VECTORS = Path(__file__).parents[1] / "vectors"
 ERRORS = {
@@ -42,6 +46,8 @@ def load(name: str) -> dict[str, Any]:
 def name_of(case: Case) -> str:
     if "old_size" in case and "reason" not in case:
         return f"{case['old_size']}->{case['new_size']}"
+    if "tree_head" in case and "reason" not in case:
+        return str(case["tree_head"]["tree_size"])
     return str(
         case.get("name") or case.get("reason") or f"{case['leaf_index']}/{case['tree_size']}"
     )
@@ -132,3 +138,57 @@ def test_valid_proofs(case: Case) -> None:
 def test_invalid_proofs(case: Case) -> None:
     with pytest.raises(ERRORS[case["error"]]):
         check_proof(case)
+
+
+SIGNED = load("signed_heads.json")
+
+
+def vector_key() -> PublicKey:
+    return PublicKey(alg=SIGNED["alg"], key=bytes.fromhex(SIGNED["public_key"]))
+
+
+def signed_head(case: Case) -> TreeHead:
+    head = case["tree_head"]
+    return TreeHead(
+        tree_size=head["tree_size"],
+        root_hash=bytes.fromhex(head["root_hash"]),
+        timestamp=datetime.fromisoformat(head["timestamp"]),
+        signature=Signature(alg=SIGNED["alg"], value=bytes.fromhex(case["signature"])),
+    )
+
+
+def test_the_signing_parameters_of_the_vectors() -> None:
+    assert SIGNED["context"].encode() == CONTEXT
+    assert vector_key().log_id.hex() == SIGNED["log_id"]
+
+
+@pytest.mark.parametrize("case", SIGNED["valid"], ids=name_of)
+def test_valid_signed_heads(case: Case) -> None:
+    head, key = signed_head(case), vector_key()
+
+    assert tree_head_message(key, head).decode() == case["message"]
+    assert verify_slh_dsa(key, case["message"].encode(), bytes.fromhex(case["signature"]))
+    check_head_signature(head, key.log_id, trusted(key))
+
+
+@pytest.mark.parametrize("case", SIGNED["invalid"], ids=name_of)
+def test_invalid_signed_heads(case: Case) -> None:
+    key = vector_key()
+
+    with pytest.raises(InvalidProofError, match="not valid"):
+        check_head_signature(signed_head(case), key.log_id, trusted(key))
+
+
+@pytest.mark.parametrize("case", SIGNED["proofs"], ids=name_of)
+def test_signed_proofs(case: Case) -> None:
+    proof = decode_proof(case["proof"].encode())
+    digests = hash_chunks(proof.subject.salt, [bytes.fromhex(case["content"])])
+
+    assert encode_proof(proof).decode() == case["proof"]
+    with pytest.raises(InvalidProofError, match="needs the key"):
+        verify_proof(proof, digests)
+    if case["error"] is None:
+        verify_proof(proof, digests, trusted_key=trusted(vector_key()))
+        return
+    with pytest.raises(ERRORS[case["error"]]):
+        verify_proof(proof, digests, trusted_key=trusted(vector_key()))

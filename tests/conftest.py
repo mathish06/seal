@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Shared fixtures: a private log per test, and one valid proof as a Proof and as JSON."""
+"""Shared fixtures: a private log per test, one valid proof as a Proof and as JSON, and
+fast Ed25519 signers (see fake_keys) for the tests that do not need SLH-DSA itself."""
 
 import sqlite3
 from collections.abc import Callable
@@ -8,11 +9,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fake_keys import ED25519, ED25519_SIZES, Ed25519Signer, verify_ed25519
 
 from seal.core.digests import hash_chunks
 from seal.core.merkle import leaf_hash
-from seal.core.proof import LogEntry, Proof, Subject, TreeHead
-from seal.log.store import _SCHEMA
+from seal.core.proof import SIGNATURE_ALGORITHMS, LogEntry, Proof, Subject, TreeHead
+from seal.core.signature import TrustedKey
+from seal.log.schema import SCHEMA
 
 SALT = bytes(range(32))
 CONTENT = b"hello world"
@@ -80,6 +83,8 @@ _GUARDS = (
     "leaves_are_final_delete",
     "heads_are_final_update",
     "heads_are_final_delete",
+    "meta_is_final_update",
+    "meta_is_final_delete",
 )
 
 
@@ -96,7 +101,7 @@ def _tamper(path: Path, *statements: tuple[str, tuple[object, ...]]) -> None:
             db.execute(f"DROP TRIGGER {name}")
         for sql, parameters in statements:
             db.execute(sql, parameters)
-        db.executescript(_SCHEMA)
+        db.executescript(SCHEMA)
     db.close()
 
 
@@ -104,3 +109,26 @@ def _tamper(path: Path, *statements: tuple[str, tuple[object, ...]]) -> None:
 def tamper() -> Tamper:
     """tamper(path, (sql, parameters), ...): edit a log as its owner could, then hide it."""
     return _tamper
+
+
+@pytest.fixture
+def ed25519(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the core accept Ed25519 during one test, with its 32-byte keys and 64-byte
+    signatures. Outside such a test it is an unknown algorithm."""
+    monkeypatch.setitem(SIGNATURE_ALGORITHMS, ED25519, ED25519_SIZES)
+
+
+@pytest.fixture
+def signer(ed25519: None) -> Ed25519Signer:
+    return Ed25519Signer(bytes(32))
+
+
+@pytest.fixture
+def other_signer(ed25519: None) -> Ed25519Signer:
+    return Ed25519Signer(bytes([1]) * 32)
+
+
+@pytest.fixture
+def trust() -> Callable[[Ed25519Signer], TrustedKey]:
+    """trust(signer): the key of that signer, as a verifier who trusts it holds it."""
+    return lambda signer: TrustedKey(key=signer.public_key, verify=verify_ed25519)
