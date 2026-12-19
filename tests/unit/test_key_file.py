@@ -107,6 +107,19 @@ def test_a_key_that_others_can_access_is_refused(
         load_key_file(path)
 
 
+@posix_only
+def test_a_key_that_belongs_to_another_user_is_refused(
+    tmp_path: Path, key: SlhDsaSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Planted by another user next to a log of theirs, it would sign with their key."""
+    path = tmp_path / "log.db.key"
+    write_key_file(path, key)
+    monkeypatch.setattr(os, "geteuid", lambda: path.stat().st_uid + 1)
+
+    with pytest.raises(SignerError, match="belongs to another user"):
+        load_key_file(path)
+
+
 def test_a_missing_key_is_reported(tmp_path: Path) -> None:
     with pytest.raises(SignerError, match="missing"):
         load_key_file(tmp_path / "log.db.key")
@@ -197,3 +210,6 @@ def test_a_damaged_key_file_is_refused(
     with pytest.raises(SignerError, match="damaged") as caught:
         load_key_file(path)
     assert key.secret_key.hex()[:16] not in str(caught.value)
+    # A JSON decoding error holds the whole file: it must not hang on to the SignerError.
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None

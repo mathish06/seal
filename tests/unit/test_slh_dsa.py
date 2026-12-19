@@ -110,6 +110,38 @@ def test_a_key_whose_halves_disagree_is_refused(key: SlhDsaSigner) -> None:
         SlhDsaSigner(key.public_key.key + b"\0", key.secret_key)
 
 
+def test_a_faulty_signature_is_never_returned(
+    key: SlhDsaSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fault during signing can yield a wrong signature, and some faults leak the key
+    through it: the signer checks what liboqs returns."""
+    real = slh_dsa._oqs()
+
+    class Faulty:
+        def __init__(self, *args: object) -> None:
+            self._sig = real.Signature(*args)
+
+        def __enter__(self) -> "Faulty":
+            self._sig.__enter__()
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            self._sig.__exit__(*exc)
+
+        def sign_with_ctx_str(self, message: bytes, context: bytes) -> bytes:
+            signature = bytearray(self._sig.sign_with_ctx_str(message, context))
+            signature[100] ^= 1
+            return bytes(signature)
+
+        def verify_with_ctx_str(self, *args: object) -> bool:
+            return bool(self._sig.verify_with_ctx_str(*args))
+
+    monkeypatch.setattr(slh_dsa, "_oqs", lambda: SimpleNamespace(Signature=Faulty))
+
+    with pytest.raises(SignerError, match="invalid signature"):
+        key.sign(b"a tree head")
+
+
 def test_the_private_key_never_shows(key: SlhDsaSigner) -> None:
     for text in (repr(key), str(key)):
         assert key.secret_key.hex() not in text

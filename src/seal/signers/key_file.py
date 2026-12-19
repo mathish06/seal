@@ -69,7 +69,8 @@ def write_key_file(path: Path, signer: SlhDsaSigner) -> None:
 
     Raises FileExistsError if there is already a file at `path`. The key is written to a
     temporary file first and then linked in place, so that a crash never leaves half a
-    key under the real name.
+    key under the real name. A crash at the wrong moment can leave that temporary file
+    behind, private too: `.log.db.key.<random>.tmp`, a copy of the key to delete.
     """
     temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
@@ -110,9 +111,19 @@ def _check_status(status: os.stat_result) -> None:
         raise SignerError("the private key file of the log is not a regular file")
     if status.st_size > MAX_KEY_FILE_SIZE:
         raise SignerError(_DAMAGED)
-    # POSIX only, as ssh does: Windows has no such mode bits, its access lists are left
-    # to the user. A key that others can read may already be in other hands.
-    if os.name == "posix" and status.st_mode & 0o077:
+    if os.name == "posix":
+        _check_owner_and_mode(status)
+
+
+def _check_owner_and_mode(status: os.stat_result) -> None:
+    """POSIX only, as ssh does: Windows has no such mode bits, its access lists are left
+    to the user."""
+    # A key planted by another user, next to a log of theirs, would have us sign with a
+    # key they hold.
+    if status.st_uid != os.geteuid():
+        raise SignerError("the private key file of the log belongs to another user")
+    # A key that others can read may already be in other hands.
+    if status.st_mode & 0o077:
         raise SignerError(
             "other users can access the private key file of the log: make it private (chmod 600)"
         )
@@ -131,10 +142,7 @@ def _encode(signer: SlhDsaSigner) -> bytes:
 
 
 def _decode(raw: bytes) -> SlhDsaSigner:
-    try:
-        document = json.loads(raw.decode("utf-8"), object_pairs_hook=_without_duplicates)
-    except (ValueError, RecursionError):
-        raise SignerError(_DAMAGED) from None
+    document = _loads(raw)
     if not isinstance(document, dict) or document.keys() != _FIELDS:
         raise SignerError(_DAMAGED)
     if document["format"] != KEY_FORMAT:
@@ -146,6 +154,20 @@ def _decode(raw: bytes) -> SlhDsaSigner:
         raise SignerError("the private key file uses an algorithm seal does not know")
     public_key = _hex(document["public_key"], PUBLIC_KEY_SIZE)
     return SlhDsaSigner(public_key, _hex(document["secret_key"], SECRET_KEY_SIZE))
+
+
+def _loads(raw: bytes) -> object:
+    """Parse JSON, or return None.
+
+    The decoding error is dropped here rather than turned into a SignerError: raised in
+    the except block, even "from None", the SignerError would keep it as __context__, and
+    it holds the whole file, private key included.
+    """
+    try:
+        document: object = json.loads(raw.decode("utf-8"), object_pairs_hook=_without_duplicates)
+    except (ValueError, RecursionError):
+        return None
+    return document
 
 
 def _without_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
