@@ -98,7 +98,9 @@ Entry 1 of the 2 entries signed by the log 004c8fd6dc172f997e422d66d7c1bf7ee1ce6
 ...
 ```
 
-Without `--key`, `seal verify` uses the key of your own log. A signed proof is never accepted without a key, and `--key` never accepts an unsigned proof: removing the signature is no way around the key. The key must reach the verifier by another way than the proof, for instance published by its owner: a key that came with a forged proof would vouch for it. With `--log`, `seal verify` also checks that your log holds this very tree head.
+Without `--key`, `seal verify` uses the key of your own log. A signed proof is never accepted without a key, and `--key` never accepts an unsigned proof: removing the signature is no way around the key. The key must reach the verifier by another way than the proof, for instance published by its owner: a key that came with a forged proof would vouch for it. With `--log`, `seal verify` also checks that your log holds this very tree head, and `--key` must then be the key of that log.
+
+An unsigned proof is refused unless you add `--allow-unsigned`. Seal signs every proof it writes, but anyone can write an unsigned proof for any file, with any date: without that rule, exit code 0 would mean "signature checked" for one proof and "nothing checked" for another, and a script could not tell them apart. With `--allow-unsigned`, `seal verify` checks the file against the proof and says that neither its date nor its origin is proven.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -131,7 +133,7 @@ Log: /home/you/.local/share/seal/log.db
 
 **One key, one log**, as in Certificate Transparency. The log records its public key when it is created, triggers refuse to change it, and seal never writes to a log with another key. Changing keys means starting a new log; a key file left without its log is not reused (`seal file` exits with 2), since a new log under an old key would share its identity. A log created by an earlier version of seal, without signatures, is refused: signing its heads now would date them to now.
 
-**The private key** is a JSON file, `log.db.key`, readable by its owner only (0600). It is written through a temporary file and a hard link, so it is never half written nor replaced; it is read without following links, and refused if other users can access it (POSIX permissions, as ssh does). Seal never prints it. It is not encrypted: whoever can read it can sign tree heads for the log. Keep it out of backups that others can read, and do not lose it: without it, the log can still be read and verified, but not extended.
+**The private key** is a JSON file, `log.db.key`, readable by its owner only (0600). It is written through a temporary file and a hard link, so it is never half written nor replaced; it is read without following links, and refused if it belongs to another user or if other users can access it (POSIX, as ssh does). Seal never prints it. It is not encrypted: whoever can read it can sign tree heads for the log. A crash at the wrong moment while the log is created can leave a private copy of it, `.log.db.key.<random>.tmp`, next to the log: delete it. Keep the key out of backups that others can read, and do not lose it: without it, the log can still be read and verified, but not extended.
 
 What protects the log, and what does not:
 
@@ -192,7 +194,7 @@ A proof is treated as untrusted input. Seal writes it as canonical JSON (RFC 878
 | --- | --- |
 | `filename` | Not part of any hash or signature. A hint for humans, and it will stay one. |
 | `timestamp` | Signed with the tree head: authenticated by the key of the log, but only as the date its holder claims. Anchoring (milestone 4) will make it checkable by others. In an unsigned proof, nothing covers it. |
-| `tree_size` | RFC 9162 inclusion paths do not bind the tree size: several sizes can share a path. The signature of the tree head vouches for it. For an unsigned proof, only `tree_size == 1` and `leaf_index == 0` are accepted, unless `--log` holds that exact tree head. |
+| `tree_size` | RFC 9162 inclusion paths do not bind the tree size: several sizes can share a path. The signature of the tree head vouches for it. For an unsigned proof (`--allow-unsigned`), only `tree_size == 1` and `leaf_index == 0` are accepted, unless `--log` holds that exact tree head. |
 
 The test suite flips every bit of a signed proof file and checks that verification with the key of the log fails, except in `filename`; for an unsigned proof, except in `filename` and `timestamp`.
 

@@ -7,6 +7,7 @@ wrong usage, crash, closed output).
 """
 
 import contextlib
+import hmac
 import os
 import sqlite3
 import sys
@@ -41,16 +42,20 @@ from seal.signers.slh_dsa import trusted
 CHUNK_SIZE = 1024 * 1024
 PROOF_SUFFIX = ".seal.json"
 LIMITS = (
-    "This proof guarantees neither the origin nor the date of the file: it is not signed "
-    "or anchored yet, so anyone could have created it at any time."
+    "This proof is not signed: it guarantees neither the origin nor the date of the file, "
+    "anyone could have created it at any time."
 )
 SIGNED = (
     "The date is authenticated by the key of the log, as far as you trust that key: "
     "whoever holds it could sign any date, until tree heads are anchored."
 )
 LOCAL_TRUST = (
-    "Your log is trusted by you alone: to anyone else, this still proves neither the "
-    "origin nor the date of the file, until tree heads are signed and anchored."
+    "This proof is not signed: your log vouches for it to you alone. To anyone else it "
+    "proves neither the origin nor the date of the file."
+)
+UNSIGNED = (
+    "this proof is not signed, so nothing vouches for its date or its origin: anyone can "
+    "write one for any file. Add --allow-unsigned to check the file against it anyway"
 )
 
 # Rich tracebacks can print local variables, and the salt is one of them.
@@ -58,6 +63,29 @@ app = typer.Typer(add_completion=False, no_args_is_help=True, pretty_exceptions_
 app.add_typer(log_app, name="log")
 
 InputFile = Annotated[Path, typer.Argument(exists=True, dir_okay=False, show_default=False)]
+ProofArgument = Annotated[
+    Path | None, typer.Argument(metavar="PROOF", help="Default: PATH.seal.json")
+]
+TrustedLog = Annotated[
+    Path | None,
+    typer.Option("--log", show_default=False, help="Check the tree head against this log."),
+]
+KeyOption = Annotated[
+    Path | None,
+    typer.Option(
+        "--key",
+        show_default=False,
+        help="Public key of the log that signed the proof (seal log key prints it). "
+        "Default: the key of your log.",
+    ),
+]
+AllowUnsigned = Annotated[
+    bool,
+    typer.Option(
+        "--allow-unsigned",
+        help="Accept a proof without signature, which proves neither date nor origin.",
+    ),
+]
 
 
 @app.command("file")
@@ -92,30 +120,16 @@ def seal_file(
 @app.command("verify")
 def verify_file(
     path: InputFile,
-    proof_path: Annotated[
-        Path | None, typer.Argument(metavar="PROOF", help="Default: PATH.seal.json")
-    ] = None,
-    log_path: Annotated[
-        Path | None,
-        typer.Option(
-            "--log",
-            show_default=False,
-            help="Check the tree head against this log, which you trust.",
-        ),
-    ] = None,
-    key_path: Annotated[
-        Path | None,
-        typer.Option(
-            "--key",
-            show_default=False,
-            help="Public key of the log that signed the proof (seal log key prints it). "
-            "Default: the key of your log.",
-        ),
-    ] = None,
+    proof_path: ProofArgument = None,
+    log_path: TrustedLog = None,
+    key_path: KeyOption = None,
+    allow_unsigned: AllowUnsigned = False,
 ) -> None:
     """Check a file against its proof, offline."""
     try:
         proof = _read_proof(proof_path or _default_proof_path(path))
+        if proof.log.tree_head.signature is None and not allow_unsigned:
+            raise InvalidProofError(UNSIGNED)
         key = _trusted_key(proof, key_path, log_path)
         head = None if log_path is None else _trusted_head(log_path, proof)
         verify_proof(proof, hash_chunks(proof.subject.salt, read_chunks(path)), head, key)
@@ -130,10 +144,12 @@ def verify_file(
     except SealError as error:
         fail(f"INVALID PROOF: {error}")
     say("VALID: the file matches this proof, byte for byte.")
-    _report(proof, head, key)
+    _report(proof, head, key, "--key" if key_path else "your log")
 
 
-def _report(proof: Proof, trusted_head: TreeHead | None, key: TrustedKey | None) -> None:
+def _report(
+    proof: Proof, trusted_head: TreeHead | None, key: TrustedKey | None, key_source: str
+) -> None:
     """Say what the verdict rests on, and what it does not cover."""
     head = proof.log.tree_head
     filename = f"filename {printable(proof.subject.filename)}"
@@ -147,6 +163,7 @@ def _report(proof: Proof, trusted_head: TreeHead | None, key: TrustedKey | None)
         f"on {format_time(head.timestamp)}."
     )
     if key is not None:
+        say(f"Key of the log: taken from {key_source}.")
         say(SIGNED)
         if trusted_head is not None:
             say("Your log holds this very tree head, signed by its key.")
@@ -171,7 +188,10 @@ def _trusted_key(proof: Proof, key_path: Path | None, log_path: Path | None) -> 
     if key_path is not None:
         if not signed:
             raise InvalidProofError("this proof is not signed, so --key cannot check it")
-        return trusted(_read_public_key(key_path))
+        given = _read_public_key(key_path)
+        if log_path is not None:
+            _check_same_log(given, log_path)
+        return trusted(given)
     if not signed:
         return None
     # A log named with --log must exist; the default one may not, on another computer.
@@ -179,6 +199,14 @@ def _trusted_key(proof: Proof, key_path: Path | None, log_path: Path | None) -> 
     if key is None:
         raise InvalidProofError("this proof is signed: checking it needs the key of its log")
     return trusted(key)
+
+
+def _check_same_log(key: PublicKey, log_path: Path) -> None:
+    """--key and --log must name one log: otherwise the report would say that the log
+    holds a head signed by its key, when another key signed it."""
+    of_log = _key_of_log(log_path, required=True)
+    if of_log is None or not hmac.compare_digest(of_log.log_id, key.log_id):
+        raise InvalidProofError("--key is not the key of the log given with --log")
 
 
 def _key_of_log(path: Path, *, required: bool) -> PublicKey | None:

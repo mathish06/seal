@@ -104,7 +104,7 @@ def test_an_unsigned_proof_from_a_larger_log_needs_the_log(
 ) -> None:
     unsigned(three[1])
 
-    result = run("verify", three[1])
+    result = run("verify", three[1], "--allow-unsigned")
 
     assert result.exit_code == 2
     assert "trusted tree head" in result.output
@@ -138,11 +138,11 @@ def test_an_unsigned_proof_is_still_checked_against_the_log(
 ) -> None:
     unsigned(three[1])
 
-    result = run("verify", three[1], "--log", private_log)
+    result = run("verify", three[1], "--log", private_log, "--allow-unsigned")
 
     assert result.exit_code == 0, result.output
     assert "Entry 1 of the 2 entries recorded in your log" in result.output
-    assert "trusted by you alone" in result.output
+    assert "vouches for it to you alone" in result.output
     assert "rewritten as a whole would too" in result.output
 
 

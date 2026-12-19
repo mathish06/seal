@@ -124,6 +124,53 @@ def test_a_key_given_for_an_unsigned_proof_is_refused(sealed: Path, tmp_path: Pa
     assert "not signed" in result.output
 
 
+def strip_and_backdate(document: dict[str, Any]) -> None:
+    del document["log"]["log_id"], document["log"]["tree_head"]["signature"]
+    document["log"]["tree_head"]["timestamp"] = "2001-01-01T00:00:00Z"
+
+
+def test_removing_the_signature_is_no_way_to_a_valid_verdict(sealed: Path) -> None:
+    """Anyone can write an unsigned proof for any file, with any date: exit code 0 must
+    not mean "signature checked" for one proof and "nothing checked" for another."""
+    edit_proof(sealed, strip_and_backdate)
+
+    result = run("verify", sealed)
+
+    assert result.exit_code == 2
+    assert "not signed" in result.output
+    assert "--allow-unsigned" in result.output
+    assert result.output.startswith("INVALID PROOF")
+
+
+def test_an_unsigned_proof_is_checked_only_when_asked_and_says_so(sealed: Path) -> None:
+    edit_proof(sealed, strip_and_backdate)
+
+    result = run("verify", sealed, "--allow-unsigned")
+
+    assert result.exit_code == 0, result.output
+    assert "This proof is not signed" in result.output
+    assert "Not authenticated: filename piece.pdf, timestamp 2001-01-01T00:00:00Z" in result.output
+
+
+def test_the_report_names_where_the_key_comes_from(sealed: Path, tmp_path: Path) -> None:
+    public_key = public_key_of(None, tmp_path / "log.pub")
+
+    assert "Key of the log: taken from your log." in run("verify", sealed).output
+    assert "Key of the log: taken from --key." in run("verify", sealed, "--key", public_key).output
+
+
+def test_key_and_log_must_name_the_same_log(sealed: Path, tmp_path: Path) -> None:
+    """Otherwise the report would say that the log holds a head signed by its key."""
+    other = tmp_path / "other.db"
+    assert run("file", new_file(tmp_path, "z.txt"), "--log", other).exit_code == 0
+    own_key = public_key_of(None, tmp_path / "log.pub")
+
+    result = run("verify", sealed, "--key", own_key, "--log", other)
+
+    assert result.exit_code == 2
+    assert "--key is not the key of the log given with --log" in result.output
+
+
 @pytest.mark.parametrize(
     "change",
     [
