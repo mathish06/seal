@@ -256,6 +256,17 @@ def test_hostile_or_foreign_input_is_rejected(raw: bytes) -> None:
         decode_proof(raw)
 
 
+@pytest.mark.parametrize("raw", [b"{", b"\xff", b'{"salt": "' + b"ab" * 32 + b'"'])
+def test_a_json_error_does_not_hang_on_to_the_document(raw: bytes) -> None:
+    """A decoding error holds the whole document, salt included: anything that walks
+    __context__, such as an error reporter, would find it."""
+    with pytest.raises(InvalidProofError, match="not valid JSON") as caught:
+        decode_proof(raw)
+
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None
+
+
 def test_input_size_is_bounded(document: Document) -> None:
     raw = dump(document)
 
@@ -338,6 +349,31 @@ def test_a_malformed_signature_is_rejected(
     change(signed_document["log"]["tree_head"]["signature"])
 
     with pytest.raises(InvalidProofError, match=error):
+        decode_proof(dump(signed_document))
+
+
+@pytest.mark.parametrize(
+    ("field", "change"),
+    [
+        ("log_id", lambda document: document["log"].update(log_id=None)),
+        ("signature", lambda document: document["log"]["tree_head"].update(signature=None)),
+        (
+            "log_id",
+            lambda document: (
+                document["log"].update(log_id=None),
+                document["log"]["tree_head"].update(signature=None),
+            ),
+        ),
+    ],
+    ids=["log_id", "signature", "both"],
+)
+def test_null_is_not_a_way_to_leave_a_field_out(
+    signed_document: Document, field: str, change: Callable[[Document], object]
+) -> None:
+    """Two spellings of "unsigned" could be read differently by another verifier."""
+    change(signed_document)
+
+    with pytest.raises(InvalidProofError, match=f"{field} must be"):
         decode_proof(dump(signed_document))
 
 

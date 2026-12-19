@@ -45,6 +45,8 @@ _TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z
 # forged anchor pass as verified.
 _NOT_VERIFIABLE_YET = frozenset({"anchors"})
 
+_NOT_JSON: Final = object()
+
 type _Object = dict[str, object]
 # What encode writes: rfc8785 needs to know that every value is JSON.
 type _Json = int | str | list[_Json] | dict[str, _Json]
@@ -128,25 +130,26 @@ def _log_entry(value: object) -> LogEntry:
     # Checked before its elements are read: a huge array must not cost a decode each.
     if len(path) > MAX_PATH_LENGTH:
         raise InvalidProofError(f"inclusion_path has more than {MAX_PATH_LENGTH} elements")
-    log_id = log.get("log_id")
+    # Presence, not None: a JSON null is not a second way to leave a field out.
+    log_id = _hex(log["log_id"], "log_id") if "log_id" in log else None
     return LogEntry(
         leaf_index=_integer(log["leaf_index"], "leaf_index"),
         leaf_hash=_hex(log["leaf_hash"], "leaf_hash"),
         inclusion_path=tuple(_hex(element, "inclusion_path element") for element in path),
         tree_head=_tree_head(log["tree_head"]),
-        log_id=None if log_id is None else _hex(log_id, "log_id"),
+        log_id=log_id,
     )
 
 
 def _tree_head(value: object) -> TreeHead:
     head = _object(value, "tree_head")
     _check_fields(head, "tree_head", {"tree_size", "root_hash", "timestamp"}, {"signature"})
-    signature = head.get("signature")
+    signature = _signature(head["signature"]) if "signature" in head else None
     return TreeHead(
         tree_size=_integer(head["tree_size"], "tree_size"),
         root_hash=_hex(head["root_hash"], "root_hash"),
         timestamp=_timestamp(head["timestamp"]),
-        signature=None if signature is None else _signature(signature),
+        signature=signature,
     )
 
 
@@ -196,6 +199,19 @@ def decode_public_key(raw: bytes) -> PublicKey:
 def _parse_json(raw: bytes, limit: int = MAX_PROOF_SIZE) -> object:
     if len(raw) > limit:
         raise InvalidProofError("the file is too large")
+    document = _loads(raw)
+    if document is _NOT_JSON:
+        raise InvalidProofError("the file is not valid JSON")
+    return document
+
+
+def _loads(raw: bytes) -> object:
+    """Parse JSON, or return _NOT_JSON.
+
+    The decoding error is dropped here rather than turned into another: raised in the
+    except block, even "from None", the new error would keep it as __context__, and it
+    holds the whole document, salt included.
+    """
     try:
         document: object = json.loads(
             raw.decode("utf-8"),
@@ -204,8 +220,7 @@ def _parse_json(raw: bytes, limit: int = MAX_PROOF_SIZE) -> object:
             parse_constant=_reject_constant,
         )
     except (ValueError, RecursionError):
-        # "from None": the original error carries the whole document, salt included.
-        raise InvalidProofError("the file is not valid JSON") from None
+        return _NOT_JSON
     return document
 
 
