@@ -126,7 +126,7 @@ Seal signs every tree head with **SLH-DSA-SHA2-128s**, standardized by NIST in [
 How Seal uses it:
 
 - **Pure mode with a context string** (`seal-tree-head-v1`), as FIPS 205 provides for domain separation. The signed message also names its format and the `log_id`. A signature is therefore valid for one tree head of one log, and for nothing else.
-- **Hedged (randomized) signing.** Fresh randomness is mixed into each signature (the hedged variant of FIPS 205), so the same tree head never gets the same signature twice. This helps against some side-channel attacks; it does not stop fault attacks, which the next point handles.
+- **Hedged (randomized) signing.** Fresh randomness is mixed into each signature (the hedged variant of FIPS 205), so signing the same tree head twice gives different signatures. This helps against some side-channel attacks; it does not stop fault attacks, which the next point handles.
 - **Sign-then-verify.** Every signature is verified before it is used. A hardware or software fault during signing can produce a bad signature, and some faults leak key material through it. Such a signature is never released.
 - **Pinned implementation.** The signature code is [liboqs](https://openquantumsafe.org/). `scripts/install-liboqs.sh` builds version 0.17.0 (SLH-DSA only) and refuses it unless its tag points to the expected git commit. Before first use, Seal checks that the loaded library reports 0.17.0, enables SLH-DSA-SHA2-128s with context strings and uses the FIPS 205 key and signature sizes. It does not check that this is the build the script made: a system-wide liboqs 0.17.0 would be loaded first. Seal refuses to import `liboqs-python` until the library is found, so `liboqs-python` never downloads and builds it by itself.
 
@@ -152,7 +152,7 @@ Each write is all-or-nothing, and a crash at any point leaves the log consistent
 | **Append to the log** | The leaf and its new signed tree head are both stored, or neither is. | One SQLite `BEGIN IMMEDIATE` transaction. After a crash, SQLite rolls back the unfinished transaction from its rollback journal. |
 | **Concurrent sealing** | Two writers never take the same index, and tree heads never go back in time. | The write lock is taken first. The time is then read and the head signed while the lock is held, so head times never decrease. |
 | **Proof file** | A crash leaves a complete proof or no proof. An existing proof is not overwritten. | Written to a private temporary file in the same directory, flushed to disk with `fsync`, then published with `os.link`. Unlike `os.replace`, `os.link` fails rather than replace a proof created in the meantime, whose salt would be lost. On file systems without hard links, such as exFAT, Seal checks that the name is free and falls back to `os.replace`, which leaves a small race. |
-| **Private key file** | Never half-written and never replaced. | Temporary file created with `O_EXCL \| O_NOFOLLOW` in mode `0600`, flushed to disk with `fsync` and linked into place; its directory is then synced too. |
+| **Private key file** | Never half-written and never replaced. | Temporary file created with `O_EXCL \| O_NOFOLLOW` in mode `0600`, flushed to disk with `fsync` and linked into place; its directory is then synced too. On file systems without hard links, the same `os.replace` fallback as for proofs applies, with the same small race. |
 | **Log creation** | Two processes cannot record two keys for one log. | The key is generated and recorded under the write lock, and database triggers refuse to change it afterwards. A crash between writing the key file and recording the key leaves a key file without its log: Seal refuses to reuse it, and you move it away to start over. |
 | **Reads** | An audit sees one consistent state, even while another process appends. | Read-only commands use a `query_only` connection, and each audit runs in one read transaction. The only change a reader can make is SQLite rolling back an append interrupted by a crash. |
 
@@ -177,7 +177,7 @@ Process crashes are tested: the suite kills a process in the middle of an append
 
 - **Append-only, enforced in the database.** SQLite triggers refuse `UPDATE` and `DELETE`, gaps in leaf indices, and tree heads older than the previous one.
 - **Schema verification.** Every time the log is opened, its tables and triggers are compared with the expected schema. A log whose safeguards were dropped or weakened is reported as tampered with.
-- **Full audit before use.** `seal file`, `seal verify --log` and every `seal log` command first recompute every tree head from the leaves. It also checks that the sizes run from 1 to n with no gap, that times never go backwards, and that no leaf is missing or extra. The latest head, and any head a proof refers to, are checked against the log's signature. `seal file` never extends a log that contradicts itself. `seal verify` without `--log` only reads the log's public key.
+- **Full audit before use.** `seal file`, `seal verify --log` and every `seal log` command first recompute every tree head from the leaves. They also check that the sizes run from 1 to n with no gap, that times never go backwards, and that no leaf is missing or extra. The latest head, and any head a proof refers to, are checked against the log's signature. `seal file` never extends a log that contradicts itself. `seal verify` without `--log` only reads the log's public key.
 - **Consistency proofs.** `seal log check SIZE ROOT` proves, with an RFC 9162 §2.1.4 consistency proof, that the log has only grown since a tree head you kept elsewhere. It also verifies the signature of every stored head. Timestamps are not part of the Merkle tree, so a kept tree head does not catch heads re-signed with other dates.
 - **One key, one log**, as in Certificate Transparency. The public key is recorded when the log is created. Seal never changes it, and database triggers refuse to; like every safeguard inside the file, this stops mistakes, not someone who can edit the file. A key without its log is never reused, and a log from an earlier format is refused rather than re-signed, which would date its old entries to the day of re-signing.
 
@@ -226,7 +226,7 @@ The private key is stored next to the log, in `log.db.key`. It is protected as f
 | Depositor | Swap the file after sealing | Double digest under a per-file salt |
 | Depositor who holds the log key (the local log today) | Backdate a seal | Not defended until anchoring (milestone 4): the key holder signs whatever time their clock shows. |
 | Proof forger | Edit a proof, strip its signature, backdate it, relabel its algorithm | SLH-DSA signature over size, root, time and log identity; strict parser; no-downgrade policy |
-| Log tamperer without the key | Rewrite, reorder or remove entries | Detected by `seal verify --key` with a public key kept elsewhere, and by `seal log check` against a kept tree head. Local audits trust the key stored in the log file: whoever can write that file can roll it back to an earlier copy, or replace it and its key with a re-signed log. Keep the output of `seal log key` with the tree heads you keep. |
+| Log tamperer without the key | Rewrite, reorder or remove entries | Proofs checked with `seal verify --key` against a public key kept elsewhere cannot be forged. The log itself is checked by `seal log check` against a kept tree head. Local audits trust the key stored in the log file: whoever can write that file can roll it back to an earlier copy, or replace it and its key with a re-signed log. Keep the output of `seal log key` with the tree heads you keep, and compare it by hand: `seal log check` does not check the key. |
 | Observer | Guess a file from its digest | 32-byte random salt; the file never leaves the machine |
 | Quantum adversary | Forge signatures or find hash collisions | Hash-based signatures and digests throughout |
 | Supplier of a crafted log | Make SQLite delete files, hang, or exhaust memory | Neighbouring files checked before opening; bounded SQLite work and value sizes (see the known limits above) |
@@ -270,7 +270,7 @@ The log is located at `--log PATH`, else `$SEAL_LOG`, else `$XDG_DATA_HOME/seal/
   "format": "seal-proof",
   "version": 1,
   "subject": {
-    "filename": "contract.pdf",
+    "filename": "report.txt",
     "size": 24,
     "salt": "<64 hex digits>",
     "digests": {
