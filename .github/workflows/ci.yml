@@ -31,6 +31,8 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
       - run: uv sync --locked
+      # The C library behind liboqs-python, built at a pinned commit (about 10 s).
+      - run: scripts/install-liboqs.sh
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy --strict src
