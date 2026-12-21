@@ -1,8 +1,9 @@
 <div align="center">
 
-<img src="docs/assets/logo.svg" alt="Seal logo: a wax seal holding a Merkle tree" width="148">
-
-# Seal
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+  <img src="docs/assets/logo-light.png" alt="Seal, file sealing system: a seal in front of a shield and a padlock" width="280">
+</picture>
 
 **Post-quantum file sealing with verifiable, append-only logs.**
 
