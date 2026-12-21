@@ -255,10 +255,68 @@ def test_the_whole_proof_is_flushed_before_fsync(
     path = tmp_path / "a.txt"
     path.write_bytes(b"x")
     sizes = []
-    monkeypatch.setattr("seal.cli.os.fsync", lambda fd: sizes.append(os.fstat(fd).st_size))
+
+    def record(descriptor: int) -> None:
+        status = os.fstat(descriptor)
+        if stat.S_ISREG(status.st_mode):  # the folder is synced too, once it is published
+            sizes.append(status.st_size)
+
+    monkeypatch.setattr("seal.cli.os.fsync", record)
 
     assert run("file", path).exit_code == 0
     assert sizes == [proof_of(path).stat().st_size]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot sync a folder")
+@pytest.mark.usefixtures("log_ready")
+def test_the_folder_is_synced_once_the_proof_has_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Syncing the file saves its content, not its name: after a power cut, a proof
+    reported as written could be missing from its folder, and its salt with it."""
+    path = tmp_path / "a.txt"
+    path.write_bytes(b"x")
+    synced = []
+
+    def record(descriptor: int) -> None:
+        status = os.fstat(descriptor)
+        folder = stat.S_ISDIR(status.st_mode)
+        if folder:
+            assert os.path.samestat(status, tmp_path.stat())
+        synced.append(("folder" if folder else "file", set(tmp_path.iterdir())))
+
+    monkeypatch.setattr("seal.cli.os.fsync", record)
+
+    assert run("file", path).exit_code == 0
+    (first, during), (second, after) = synced
+    assert (first, second) == ("file", "folder")
+    assert proof_of(path) not in during
+    assert after == {path, proof_of(path)}  # published, and the temporary file is gone
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot sync a folder")
+@pytest.mark.usefixtures("log_ready")
+def test_a_folder_that_cannot_be_synced_is_a_warning_not_a_failed_seal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Some network file systems refuse it. The proof exists: reporting a failure would
+    invite the user to delete it, and its salt with it."""
+    path = tmp_path / "a.txt"
+    path.write_bytes(b"x")
+    sync = os.fsync
+
+    def refuse_folders(descriptor: int) -> None:
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            raise OSError(22, "Invalid argument")
+        sync(descriptor)
+
+    monkeypatch.setattr("seal.cli.os.fsync", refuse_folders)
+    result = run("file", path)
+
+    assert result.exit_code == 0
+    assert "Sealed" in result.stdout
+    assert "warning: the proof is written" in result.stderr
+    assert run("verify", path).exit_code == 0
 
 
 def test_without_hard_links_a_dangling_symlink_is_not_replaced(
