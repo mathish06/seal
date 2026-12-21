@@ -127,7 +127,8 @@ class Log:
         no leaf may be missing. This catches a log that contradicts itself; a log rewritten
         coherently, heads included, is caught by the signatures of the head returned and of
         the latest one, unless whoever rewrote it holds the private key, or replaced the key
-        recorded in the log too: only a key kept elsewhere tells.
+        recorded in the log too: only a key kept elsewhere tells. A log cut back to an
+        earlier state is still signed and coherent: only a larger head kept elsewhere tells.
         """
         with self._store.snapshot():
             current = self._store.latest_head()
@@ -172,7 +173,9 @@ class Log:
     def _check_same_key(self, kept_key: PublicKey) -> None:
         recorded = self._store.public_key()
         if recorded is None or not hmac.compare_digest(recorded.log_id, kept_key.log_id):
-            raise InconsistentLogError("the key of the log is not the key you kept")
+            raise InconsistentLogError(
+                "the key of the log is not the key you kept (make sure it is the key of this log)"
+            )
 
     def _check(self, old_size: int, old_root: bytes) -> TreeHead | None:
         current = self._store.latest_head()

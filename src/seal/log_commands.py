@@ -97,7 +97,9 @@ def log_head(log_path: LogPath = None) -> None:
     say(f"timestamp: {format_time(head.timestamp)}")
     say(
         "Keep this tree head and the output of `seal log key` somewhere the log cannot "
-        "reach: with them, `seal log check --key` proves later that the log was not rewritten."
+        "reach: with them, `seal log check --key` proves later that the log still extends "
+        "this tree head and still has this key. Keep the latest one: entries added after it "
+        "are not covered."
     )
 
 

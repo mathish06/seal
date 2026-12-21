@@ -12,7 +12,8 @@ import pytest
 from typer.testing import CliRunner, Result
 
 from seal.cli import app
-from seal.core.codec import decode_proof, decode_public_key
+from seal.core.codec import MAX_PUBLIC_KEY_SIZE, decode_proof, decode_public_key
+from seal.core.errors import InvalidProofError
 from seal.log.log import Log
 from seal.signers import slh_dsa
 from seal.signers.errors import SignerError
@@ -353,3 +354,19 @@ def test_log_check_with_an_unusable_key_gives_no_verdict(sealed: Path, tmp_path:
     assert missing.exit_code == 2
     assert "cannot read the key" in missing.output
     assert "CONSISTENT" not in malformed.output + missing.output
+
+
+def test_a_huge_key_file_is_not_loaded(
+    sealed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept, huge = kept_head(), new_file(tmp_path, "log.pub", b" " * (4 * MAX_PUBLIC_KEY_SIZE))
+    sizes = []
+
+    def record(raw: bytes) -> None:
+        sizes.append(len(raw))
+        raise InvalidProofError("stop here")
+
+    monkeypatch.setattr("seal.files.decode_public_key", record)
+
+    assert run("log", "check", *kept, "--key", huge).exit_code == 2
+    assert sizes == [MAX_PUBLIC_KEY_SIZE + 1]

@@ -102,7 +102,8 @@ def _is_side_file(target: Path, log_file: Path) -> bool:
 
 def _write_new_file(path: Path, content: bytes) -> None:
     """Create a private file atomically: after a crash, it is complete or absent. Once
-    this returns without a warning, a power cut does not lose it either.
+    this returns without a warning, a power cut does not lose it either (POSIX only: Windows
+    cannot sync a folder).
 
     The temporary file sits in the same directory because a file system can only publish
     its own files in one step. It keeps the proof suffix, so that a leftover from a crash,
