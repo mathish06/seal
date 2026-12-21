@@ -92,6 +92,7 @@ Dépendances entre modules : `core` ← `log` ← `api`/`cli` ; `signers` et `an
 4. **Vecteurs de test figés** dans `tests/vectors/*.json` (entrées → sorties attendues), pour que d'autres implémentations puissent se valider.
 5. **Demander avant** d'ajouter une dépendance, de changer le format de preuve ou de s'écarter de `docs/ARCHITECTURE.md`.
 6. Expliquer brièvement les choix crypto dans le code (pourquoi, pas quoi) : c'est un projet d'apprentissage.
+7. **README à jour à chaque fin de jalon** : avant de déclarer un jalon terminé, mettre à jour `README.md` dans la PR du jalon (statut, feuille de route, commandes et leurs sorties, garanties, limites connues). Chaque affirmation de sécurité doit correspondre au code.
 
 ## Publication et licences
 
