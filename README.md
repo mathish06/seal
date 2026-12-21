@@ -152,7 +152,7 @@ Each write is all-or-nothing, and a crash at any point leaves the log consistent
 | --- | --- | --- |
 | **Append to the log** | The leaf and its new signed tree head are both stored, or neither is. | One SQLite `BEGIN IMMEDIATE` transaction. After a crash, SQLite rolls back the unfinished transaction from its rollback journal. |
 | **Concurrent sealing** | Two writers never take the same index, and tree heads never go back in time. | The write lock is taken first. The time is then read and the head signed while the lock is held, so head times never decrease. |
-| **Proof file** | A crash leaves a complete proof or no proof. An existing proof is not overwritten. | Written to a private temporary file in the same directory, flushed to disk with `fsync`, then published with `os.link`. Unlike `os.replace`, `os.link` fails rather than replace a proof created in the meantime, whose salt would be lost. On file systems without hard links, such as exFAT, Seal checks that the name is free and falls back to `os.replace`, which leaves a small race. |
+| **Proof file** | A crash leaves a complete proof or no proof. An existing proof is not overwritten. | Written to a private temporary file in the same directory, flushed to disk with `fsync`, then published with `os.link`; its directory is then synced too, so that the name survives a power cut as well as the content. Unlike `os.replace`, `os.link` fails rather than replace a proof created in the meantime, whose salt would be lost. On file systems without hard links, such as exFAT, Seal checks that the name is free and falls back to `os.replace`, which leaves a small race. |
 | **Private key file** | Never half-written, and an existing key is not replaced. | Temporary file created with `O_EXCL \| O_NOFOLLOW` in mode `0600`, flushed to disk with `fsync` and linked into place; its directory is then synced too. On file systems without hard links, the same `os.replace` fallback as for proofs applies, with the same small race. |
 | **Log creation** | Two processes cannot record two keys for one log. | The key is generated and recorded under the write lock, and database triggers refuse to change it afterwards. A crash between writing the key file and recording the key leaves a key file without its log: Seal refuses to reuse it, and you move it away to start over. |
 | **Reads** | An audit sees one consistent state, even while another process appends. | Read-only commands use a `query_only` connection, and each audit runs in one read transaction. The only change a reader can make is SQLite rolling back an append interrupted by a crash. |
@@ -162,7 +162,7 @@ Process crashes are tested: the suite kills a process in the middle of an append
 **Known limits.**
 
 - Sealing takes two steps, the log entry first and the proof second. If the proof cannot be written after the entry was added (an interruption, a full disk), the log keeps an entry whose proof and salt are lost. The log stays consistent, but that entry can never be verified.
-- The proof's directory is not synced after the proof is published: after a power cut, a proof reported as written can be missing, while its log entry is durable.
+- Some file systems, network ones in particular, refuse to sync a directory. The proof is then written and `seal file` succeeds, but it warns that a power cut in the next moments could lose the proof.
 - A hard crash can leave a private temporary file behind: `.tmp-*.seal.json`, which holds a salt, or `.log.db.key.*.tmp`, which is a copy of the private key. Delete them by hand.
 
 ## Defense in depth
@@ -179,7 +179,7 @@ Process crashes are tested: the suite kills a process in the middle of an append
 - **Append-only, enforced in the database.** SQLite triggers refuse `UPDATE` and `DELETE`, gaps in leaf indices, and tree heads older than the previous one.
 - **Schema verification.** Every time the log is opened, its tables and triggers are compared with the expected schema. A log whose safeguards were dropped or weakened is reported as tampered with.
 - **Full audit before use.** `seal file`, `seal verify --log` and every `seal log` command first recompute every tree head from the leaves. They also check that the sizes run from 1 to n with no gap, that times never go backwards, and that no leaf is missing or extra. The latest head, and any head a proof refers to, are checked against the log's signature. `seal file` never extends a log that contradicts itself. `seal verify` without `--log` only reads the log's public key.
-- **Consistency proofs.** `seal log check SIZE ROOT` proves, with an RFC 9162 §2.1.4 consistency proof, that the log has only grown since a tree head you kept elsewhere. It also verifies the signature of every stored head. Timestamps are not part of the Merkle tree, so a kept tree head does not catch heads re-signed with other dates.
+- **Consistency proofs.** `seal log check SIZE ROOT` proves, with an RFC 9162 §2.1.4 consistency proof, that the log has only grown since a tree head you kept elsewhere. It also verifies the signature of every stored head. Timestamps are not part of the Merkle tree, so a kept tree head alone does not catch heads re-signed with another key and other dates: `--key log.pub`, with the public key you kept, does.
 - **One key, one log**, as in Certificate Transparency. The public key is recorded when the log is created. Seal never changes it, and database triggers refuse to; like every safeguard inside the file, this stops mistakes, not someone who can edit the file. A key without its log is never reused, and a log from an earlier format is refused rather than re-signed, which would date its old entries to the day of re-signing.
 
 ### Hostile input
@@ -227,7 +227,7 @@ The private key is stored next to the log, in `log.db.key`. It is protected as f
 | Depositor | Swap the file after sealing | Double digest under a per-file salt |
 | Depositor who holds the log key (the local log today) | Backdate a seal | Not defended until anchoring (milestone 4): the key holder signs whatever time their clock shows. |
 | Proof forger | Edit a proof, strip its signature, backdate it, relabel its algorithm | SLH-DSA signature over size, root, time and log identity; strict parser; no-downgrade policy |
-| Log tamperer without the key | Rewrite, reorder or remove entries | Proofs checked with `seal verify --key` against a public key kept elsewhere cannot be forged. The log itself is checked by `seal log check` against a kept tree head. Local audits trust the key stored in the log file: whoever can write that file can roll it back to an earlier copy, or replace it and its key with a re-signed log. Keep the output of `seal log key` with the tree heads you keep, and compare it by hand: `seal log check` does not check the key. |
+| Log tamperer without the key | Rewrite, reorder or remove entries | Proofs checked with `seal verify --key` against a public key kept elsewhere cannot be forged. The log itself is checked by `seal log check SIZE ROOT --key log.pub`, against a tree head and a public key kept elsewhere. Without `--key`, and in every other local audit, the key is the one stored in the log file: whoever can write that file can replace it and its key with a re-signed log. Rolling the log back to an earlier copy is detected only if that copy is shorter than the tree head you kept, so keep the latest one. |
 | Observer | Guess a file from its digest | 32-byte random salt; the file never leaves the machine |
 | Quantum adversary | Forge signatures or find hash collisions | Hash-based signatures and digests throughout |
 | Supplier of a crafted log | Make SQLite delete files, hang, or exhaust memory | Neighbouring files checked before opening; bounded SQLite work and value sizes (see the known limits above) |
@@ -253,7 +253,7 @@ The private key is stored next to the log, in `log.db.key`. It is protected as f
 | `seal file FILE [-o PROOF] [--log PATH]` | Seal a file: append it to the log and write its proof. |
 | `seal verify FILE [PROOF] [--key PUB] [--log PATH] [--allow-unsigned]` | Verify a file against its proof, offline. |
 | `seal log head` | Audit the log and print its latest signed tree head. |
-| `seal log check SIZE ROOT` | Prove that the log only grew since a tree head you kept. |
+| `seal log check SIZE ROOT [--key PUB]` | Prove that the log only grew since a tree head you kept and, with `--key`, that it still has the key you kept. |
 | `seal log key` | Print the public key of the log, for verifiers. |
 
 The log is located at `--log PATH`, else `$SEAL_LOG`, else `$XDG_DATA_HOME/seal/log.db` (by default `~/.local/share/seal/log.db`; Seal creates its folder with mode `0700`). It holds leaf hashes, signed tree heads and its public key, never a file or a salt.

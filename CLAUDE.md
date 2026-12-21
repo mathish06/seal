@@ -102,11 +102,11 @@ Dépendances entre modules : `core` ← `log` ← `api`/`cli` ; `signers` et `an
 
 ## Jalon en cours
 
-**Jalon 3 — Signatures** : chaque tête de journal est signée en SLH-DSA-SHA2-128s (FIPS 205, `liboqs-python`, liboqs installé par `scripts/install-liboqs.sh` à un commit épinglé). Une preuve signée se vérifie hors ligne avec la seule clé publique du journal (`seal verify --key`), et son horodatage devient authentifié.
+**Jalon 3 — Signatures (terminé)** : chaque tête de journal est signée en SLH-DSA-SHA2-128s (FIPS 205, `liboqs-python`, liboqs installé par `scripts/install-liboqs.sh` à un commit épinglé). Une preuve signée se vérifie hors ligne avec la seule clé publique du journal (`seal verify --key`), et son horodatage devient authentifié.
 Choix du jalon (validés) : le format de preuve reste en `version: 1` (`log_id` et `signature` y étaient réservés) ; une clé = un journal, comme Certificate Transparency (changer de clé, c'est ouvrir un nouveau journal) ; clé privée dans un fichier `0600` non chiffré à côté du journal, refusée si d'autres peuvent la lire, jamais affichée ; schéma de journal v2, un journal v1 est refusé ; Ed25519 (`cryptography`) uniquement dans les tests, comme signataire rapide.
 Fini quand : une tête altérée ou signée par une autre clé est rejetée, les vecteurs de têtes signées sont figés, la CI est verte.
 
-Jalon 1 (Core) : terminé, PR #1. Jalon 2 (Journal) : terminé, PR #2 et #3.
+Jalon 1 (Core) : terminé, PR #1. Jalon 2 (Journal) : terminé, PR #2 et #3. Jalon 3 (Signatures) : terminé, PR #4 ; corrections de durabilité de la preuve et de `seal log check --key` ensuite. Prochaine étape : « Publication » (`docs/ARCHITECTURE.md` §7).
 
 ## Décisions ouvertes — ne pas trancher seul
 
