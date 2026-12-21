@@ -4,6 +4,7 @@ and the private key file next to the log."""
 
 import json
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -12,9 +13,10 @@ from typer.testing import CliRunner, Result
 
 from seal.cli import app
 from seal.core.codec import decode_proof, decode_public_key
+from seal.log.log import Log
 from seal.signers import slh_dsa
 from seal.signers.errors import SignerError
-from seal.signers.key_file import key_path
+from seal.signers.key_file import KeyFile, key_path
 
 runner = CliRunner()
 posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
@@ -299,3 +301,55 @@ def test_without_liboqs_the_error_says_what_to_do(
         assert result.exit_code == 2, args
         assert "install-liboqs.sh" in result.output
         assert "internal error" not in result.output
+
+
+def kept_head() -> tuple[str, str]:
+    """tree_size and root_hash, as someone would note them down from seal log head."""
+    lines = dict(line.split(": ", 1) for line in run("log", "head").output.splitlines()[:4])
+    return lines["tree_size"], lines["root_hash"]
+
+
+def test_log_check_with_the_kept_key_exposes_a_log_signed_again(
+    sealed: Path, tmp_path: Path, private_log: Path
+) -> None:
+    """Whoever can write the folder of the log replaces the log and its key: same leaves,
+    so same root, but dates of their choice."""
+    kept, public_key = kept_head(), public_key_of(None, tmp_path / "log.pub")
+    leaf = decode_proof(proof_file(sealed).read_bytes()).log.leaf_hash
+    private_log.unlink()
+    key_path(private_log).unlink()
+    with Log.open(private_log, create=True, keys=KeyFile(private_log)) as forged:
+        forged.append(leaf, datetime(2001, 1, 1, tzinfo=UTC))
+
+    without_key = run("log", "check", *kept)
+    with_key = run("log", "check", *kept, "--key", public_key)
+
+    assert without_key.exit_code == 0
+    assert "as the log states it" in without_key.output
+    assert with_key.exit_code == 1
+    assert "INCONSISTENT: the key of the log is not the key you kept" in with_key.output
+
+
+def test_log_check_accepts_the_kept_key(sealed: Path, tmp_path: Path) -> None:
+    kept, public_key = kept_head(), public_key_of(None, tmp_path / "log.pub")
+    log_id = decode_public_key(public_key.read_bytes()).log_id.hex()
+
+    result = run("log", "check", *kept, "--key", public_key)
+
+    assert result.exit_code == 0, result.output
+    assert result.output.startswith("CONSISTENT")
+    assert f"log_id: {log_id}, the key you kept" in result.output
+
+
+def test_log_check_with_an_unusable_key_gives_no_verdict(sealed: Path, tmp_path: Path) -> None:
+    """Code 2, not 1: nothing was learned about the log."""
+    kept, garbage = kept_head(), new_file(tmp_path, "log.pub", b"{}")
+
+    malformed = run("log", "check", *kept, "--key", garbage)
+    missing = run("log", "check", *kept, "--key", tmp_path / "none.pub")
+
+    assert malformed.exit_code == 2
+    assert "cannot use the key" in malformed.output
+    assert missing.exit_code == 2
+    assert "cannot read the key" in missing.output
+    assert "CONSISTENT" not in malformed.output + missing.output

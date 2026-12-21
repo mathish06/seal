@@ -126,7 +126,8 @@ class Log:
         is recomputed from the leaves, their sizes and times must follow each other, and
         no leaf may be missing. This catches a log that contradicts itself; a log rewritten
         coherently, heads included, is caught by the signatures of the head returned and of
-        the latest one, unless whoever rewrote it also holds the private key.
+        the latest one, unless whoever rewrote it holds the private key, or replaced the key
+        recorded in the log too: only a key kept elsewhere tells.
         """
         with self._store.snapshot():
             current = self._store.latest_head()
@@ -148,17 +149,30 @@ class Log:
             raise LogError("the old size must not exceed the new size")
         return consistency_path(self._store.leaf_hashes(new_size), old_size)
 
-    def check(self, old_size: int, old_root: bytes) -> TreeHead | None:
+    def check(
+        self, old_size: int, old_root: bytes, kept_key: PublicKey | None = None
+    ) -> TreeHead | None:
         """Raise InconsistentLogError unless the log still extends a tree head seen before.
 
         old_size and old_root must come from outside the log, for instance noted down after
         an earlier seal: the log cannot vouch for its own past. Every stored head is also
         checked against the leaves, and its signature against the key of the log, so a
-        rewritten head or date is caught even without a kept head of that size. Returns the
-        current head, None for an empty log.
+        rewritten head or date is caught even without a kept head of that size.
+
+        That key is itself read from the log. Whoever replaced it could sign every head
+        again, with other dates: the root would not show it, since dates are not part of the
+        tree. kept_key, noted down outside the log as well, must then be the key of the log.
+        Returns the current head, None for an empty log.
         """
         with self._store.snapshot():
+            if kept_key is not None:
+                self._check_same_key(kept_key)
             return self._check(old_size, old_root)
+
+    def _check_same_key(self, kept_key: PublicKey) -> None:
+        recorded = self._store.public_key()
+        if recorded is None or not hmac.compare_digest(recorded.log_id, kept_key.log_id):
+            raise InconsistentLogError("the key of the log is not the key you kept")
 
     def _check(self, old_size: int, old_root: bytes) -> TreeHead | None:
         current = self._store.latest_head()
