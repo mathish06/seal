@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title desc">
+  <title id="title">Seal</title>
+  <desc id="desc">A wax seal holding a Merkle tree, with the inclusion path of one leaf up to the signed root highlighted.</desc>
+  <defs>
+    <radialGradient id="wax" cx="40%" cy="35%" r="75%">
+      <stop offset="0" stop-color="#1F4A73"/>
+      <stop offset="1" stop-color="#0A1E33"/>
+    </radialGradient>
+  </defs>
+  <path d="M128.00 16.00 Q148.49 -1.39 162.61 21.48 Q187.47 11.28 193.83 37.39 Q220.63 35.37 218.61 62.17 Q244.72 68.53 234.52 93.39 Q257.39 107.51 240.00 128.00 Q257.39 148.49 234.52 162.61 Q244.72 187.47 218.61 193.83 Q220.63 220.63 193.83 218.61 Q187.47 244.72 162.61 234.52 Q148.49 257.39 128.00 240.00 Q107.51 257.39 93.39 234.52 Q68.53 244.72 62.17 218.61 Q35.37 220.63 37.39 193.83 Q11.28 187.47 21.48 162.61 Q-1.39 148.49 16.00 128.00 Q-1.39 107.51 21.48 93.39 Q11.28 68.53 37.39 62.17 Q35.37 35.37 62.17 37.39 Q68.53 11.28 93.39 21.48 Q107.51 -1.39 128.00 16.00 Z" fill="url(#wax)" stroke="#3C6E9E" stroke-width="2.5"/>
+  <circle cx="128" cy="128" r="98" fill="none" stroke="#F4C55B" stroke-width="4" opacity="0.9"/>
+  <circle cx="128" cy="128" r="90" fill="none" stroke="#F4C55B" stroke-width="1.5" opacity="0.45"/>
+  <g>
+    <line x1="128" y1="82" x2="94" y2="130" stroke="#7E9CBB" stroke-width="5" stroke-linecap="round"/><line x1="94" y1="130" x2="76" y2="178" stroke="#7E9CBB" stroke-width="5" stroke-linecap="round"/><line x1="94" y1="130" x2="112" y2="178" stroke="#7E9CBB" stroke-width="5" stroke-linecap="round"/><line x1="162" y1="130" x2="180" y2="178" stroke="#7E9CBB" stroke-width="5" stroke-linecap="round"/><line x1="128" y1="82" x2="162" y2="130" stroke="#F4C55B" stroke-width="7" stroke-linecap="round"/><line x1="162" y1="130" x2="144" y2="178" stroke="#F4C55B" stroke-width="7" stroke-linecap="round"/>
+  </g>
+  <g>
+    <circle cx="76" cy="178" r="8" fill="#7E9CBB"/><circle cx="112" cy="178" r="8" fill="#7E9CBB"/><circle cx="180" cy="178" r="9" fill="#E8EEF5" stroke="#F4C55B" stroke-width="3"/><circle cx="94" cy="130" r="10" fill="#E8EEF5" stroke="#F4C55B" stroke-width="3"/><circle cx="162" cy="130" r="10" fill="#F4C55B"/><circle cx="144" cy="178" r="10" fill="#F4C55B"/><circle cx="128" cy="82" r="13" fill="#F4C55B"/>
+  </g>
+  <path d="M120 78 l6 6 l10 -11" fill="none" stroke="#0A1E33" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
