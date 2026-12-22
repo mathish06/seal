@@ -82,7 +82,7 @@ def write_key_file(path: Path, signer: SlhDsaSigner) -> None:
         _publish(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
-    _sync_directory(path.parent)
+    sync_directory(path.parent)
 
 
 def load_key_file(path: Path) -> SlhDsaSigner:
@@ -195,8 +195,11 @@ def _publish(temporary: Path, path: Path) -> None:
         os.replace(temporary, path)
 
 
-def _sync_directory(directory: Path) -> None:
-    """Make the new name survive a power cut. Windows cannot open a directory: skipped."""
+def sync_directory(directory: Path) -> None:
+    """Make a new name in it survive a power cut: syncing a file saves its content only.
+
+    Windows cannot open a directory: skipped there.
+    """
     if os.name != "posix":
         return
     descriptor = os.open(directory, os.O_RDONLY)

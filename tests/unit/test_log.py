@@ -560,6 +560,39 @@ def test_check_detects_a_log_rebuilt_from_scratch(path: Path) -> None:
             log.check(kept.tree_size, kept.root_hash)
 
 
+def test_only_a_kept_key_exposes_a_log_signed_again_with_another_key(path: Path) -> None:
+    """Whoever can write the log can replace its key too, sign the same leaves again and
+    move their dates: the root is the same, since dates are not part of the tree."""
+    with filled(path, 5) as log:
+        kept, key = log.head(), log.public_key()
+    assert kept is not None
+    assert key is not None
+    path.unlink()
+    with Log(LogStore(path, create=True), OTHER_KEYS) as forged:
+        for leaf in leaves(5):
+            forged.append(leaf, datetime(2001, 1, 1, tzinfo=UTC))
+
+        assert forged.check(5, kept.root_hash) is not None  # nothing shows without the key
+        with pytest.raises(InconsistentLogError, match="not the key you kept"):
+            forged.check(5, kept.root_hash, key)
+
+
+def test_check_accepts_the_kept_key_of_the_log(path: Path) -> None:
+    with filled(path, 5) as log:
+        kept = log.head(3)
+        assert kept is not None
+
+        assert log.check(3, kept.root_hash, KEYS.load_signer().public_key) == log.head()
+
+
+def test_a_log_without_key_is_not_the_log_of_a_kept_key(path: Path) -> None:
+    """An emptied log extends the empty tree, but it is not the log the key comes from."""
+    with Log(LogStore(path, create=True), KEYS) as log:
+        assert log.check(0, merkle_root(())) is None
+        with pytest.raises(InconsistentLogError, match="not the key you kept"):
+            log.check(0, merkle_root(()), KEYS.load_signer().public_key)
+
+
 @pytest.mark.parametrize("size", [6, 100])
 def test_check_detects_a_log_smaller_than_the_kept_head(path: Path, size: int) -> None:
     with filled(path, 5) as log, pytest.raises(InconsistentLogError, match="smaller"):

@@ -12,13 +12,13 @@ from typing import Annotated
 import typer
 
 from seal.console import EXIT_FAILED, fail, format_time, printable, say
-from seal.core.codec import MAX_PROOF_SIZE, MAX_PUBLIC_KEY_SIZE, decode_proof, decode_public_key
+from seal.core.codec import MAX_PROOF_SIZE, decode_proof
 from seal.core.digests import hash_chunks
 from seal.core.errors import FileMismatchError, InvalidProofError, SealError
 from seal.core.proof import Proof, TreeHead
 from seal.core.sealing import verify_proof
 from seal.core.signature import PublicKey, TrustedKey
-from seal.files import InputFile, default_proof_path, read_chunks
+from seal.files import InputFile, default_proof_path, read_chunks, read_public_key
 from seal.log.errors import InconsistentLogError, LogError
 from seal.log_commands import default_log_path, open_log
 from seal.signers.errors import SignerError
@@ -142,7 +142,7 @@ def _trusted_key(proof: Proof, key_path: Path | None, log_path: Path | None) -> 
     if key_path is not None:
         if not signed:
             raise InvalidProofError("this proof is not signed, so --key cannot check it")
-        given = _read_public_key(key_path)
+        given = read_public_key(key_path)
         if log_path is not None:
             _check_same_log(given, log_path)
         return trusted(given)
@@ -173,15 +173,6 @@ def _key_of_log(path: Path, *, required: bool) -> PublicKey | None:
             fail(f"THE LOG WAS TAMPERED WITH: {error}.", EXIT_FAILED)
         except (LogError, sqlite3.Error, UnicodeError):
             fail("cannot read the log")
-
-
-def _read_public_key(path: Path) -> PublicKey:
-    with path.open("rb") as stream:
-        raw = stream.read(MAX_PUBLIC_KEY_SIZE + 1)
-    try:
-        return decode_public_key(raw)
-    except SealError as error:
-        fail(f"cannot use the key: {error}")
 
 
 def _trusted_head(log_path: Path, proof: Proof) -> TreeHead:

@@ -29,7 +29,7 @@ from seal.log.errors import InconsistentLogError, LogError
 from seal.log.guard import SIDE_FILE_SUFFIXES
 from seal.log_commands import LogPath, default_log_path, log_app, open_log
 from seal.signers.errors import SignerError
-from seal.signers.key_file import KEY_SUFFIX
+from seal.signers.key_file import KEY_SUFFIX, sync_directory
 from seal.verify_command import verify_file
 
 # Rich tracebacks can print local variables, and the salt is one of them.
@@ -101,7 +101,9 @@ def _is_side_file(target: Path, log_file: Path) -> bool:
 
 
 def _write_new_file(path: Path, content: bytes) -> None:
-    """Create a private file atomically: after a crash, it is complete or absent.
+    """Create a private file atomically: after a crash, it is complete or absent. Once
+    this returns without a warning, a power cut does not lose it either (POSIX only: Windows
+    cannot sync a folder).
 
     The temporary file sits in the same directory because a file system can only publish
     its own files in one step. It keeps the proof suffix, so that a leftover from a crash,
@@ -120,6 +122,14 @@ def _write_new_file(path: Path, content: bytes) -> None:
             temporary.unlink(missing_ok=True)
         except OSError:  # must not hide the outcome: the proof may well be published
             say(f"warning: delete {temporary.name} yourself, it holds a salt", err=True)
+    try:
+        sync_directory(path.parent)
+    except OSError:  # some network file systems refuse it, and the proof is there already
+        say(
+            "warning: the proof is written, but its folder cannot be synced: a power cut "
+            "in the next moments could lose it",
+            err=True,
+        )
 
 
 def _publish(temporary: Path, path: Path) -> None:
