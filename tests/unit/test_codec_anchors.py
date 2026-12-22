@@ -19,6 +19,7 @@ from seal.core.codec import MAX_PROOF_SIZE, decode_proof, encode_proof
 from seal.core.errors import InvalidProofError
 from seal.core.proof import MAX_PATH_LENGTH, Proof, Signature
 from seal.core.sealing import verify_proof
+from seal.core.signature import Signer, TrustedKey, sign_head
 
 Document = dict[str, Any]
 OTS, TOKEN, HEADER = b"\x00ots", b"0\x03token", bytes(range(80))
@@ -170,7 +171,18 @@ def test_base64_has_a_single_spelling_and_a_bounded_size(
 
 @pytest.mark.parametrize(
     "bad",
-    ["", "FreeTSA.org", "free tsa", "https://freetsa.org", "a/b", "é.org", "a" * 254, "a\n", None],
+    [
+        "",
+        "FreeTSA.org",
+        "free tsa",
+        "https://freetsa.org",
+        "a/b",
+        "é.org",
+        "a" * 254,
+        "a\n",
+        None,
+        1,
+    ],
 )
 def test_a_tsa_is_a_bounded_lowercase_host_name(anchored: Document, bad: object) -> None:
     anchored["anchors"][1]["tsa"] = bad
@@ -202,6 +214,24 @@ def test_a_proof_cannot_hold_what_its_file_could_not(
         replace(proof, anchors=anchors)
 
 
+def test_the_content_of_an_anchor_stays_out_of_a_repr(proof: Proof) -> None:
+    shown = repr(replace(proof, anchors=(PENDING, STAMPED)))
+
+    assert repr(OTS) not in shown
+    assert repr(TOKEN) not in shown
+
+
+def test_an_oversized_value_is_refused_before_it_is_decoded(
+    anchored: Document, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    anchored["anchors"][0]["ots"] = "A" * 4 * (MAX_ANCHOR_SIZE // 3 + 2)
+    raw = json.dumps(anchored).encode()
+    monkeypatch.setattr(base64, "b64decode", lambda *_, **__: pytest.fail("decoded"))
+
+    with pytest.raises(InvalidProofError, match="too large"):
+        decode_proof(raw)
+
+
 def test_the_largest_proof_fits_in_the_size_limit(proof: Proof) -> None:
     signature = Signature(alg="slh-dsa-sha2-128s", value=bytes(7856))
     log = replace(
@@ -227,3 +257,32 @@ def test_verify_refuses_anchors_until_it_can_check_them(
 
     with pytest.raises(InvalidProofError, match="anchors cannot be verified yet"):
         verify_proof(replace(proof, anchors=anchors), proof.subject.digests)
+
+
+@pytest.mark.parametrize("with_head", [False, True])
+@pytest.mark.parametrize("anchor", [PENDING, CONFIRMED, STAMPED])
+def test_a_trusted_key_does_not_excuse_anchors(
+    proof: Proof,
+    signer: Signer,
+    trust: Callable[[Signer], TrustedKey],
+    anchor: Any,  # noqa: ANN401
+    with_head: bool,
+) -> None:
+    head = sign_head(signer, proof.log.tree_head)
+    log = replace(proof.log, log_id=signer.public_key.log_id, tree_head=head)
+    signed = replace(proof, log=log)
+    trusted_head = head if with_head else None
+    verify_proof(signed, proof.subject.digests, trusted_head, trust(signer))
+
+    with pytest.raises(InvalidProofError, match="anchors cannot be verified yet"):
+        verify_proof(
+            replace(signed, anchors=(anchor,)), proof.subject.digests, trusted_head, trust(signer)
+        )
+
+
+def test_a_trusted_head_does_not_excuse_anchors(proof: Proof) -> None:
+    head = proof.log.tree_head
+    verify_proof(proof, proof.subject.digests, head)
+
+    with pytest.raises(InvalidProofError, match="anchors cannot be verified yet"):
+        verify_proof(replace(proof, anchors=(STAMPED,)), proof.subject.digests, head)

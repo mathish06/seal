@@ -68,6 +68,9 @@ def read_base64(value: object, name: str, limit: int) -> bytes:
     # Checked before decoding: a huge value must not cost a decode.
     if len(text) > 4 * ((limit + 2) // 3):
         raise InvalidProofError(f"{name} is too large")
+    # Refused here, not by b64decode: its error would keep the text (see codec._loads).
+    if not text.isascii():
+        raise InvalidProofError(f"{name} is not valid base64")
     try:
         decoded = base64.b64decode(text, validate=True)
     except ValueError:
@@ -81,7 +84,15 @@ def read_timestamp(value: object) -> datetime:
     text = read_string(value, "timestamp")
     if not _TIMESTAMP.fullmatch(text):
         raise InvalidProofError("timestamp must look like 2026-12-12T09:30:00Z")
+    moment = _parse_date(text)
+    if moment is None:
+        raise InvalidProofError("timestamp is not a real date")
+    return moment
+
+
+def _parse_date(text: str) -> datetime | None:
+    """None rather than an error, which can quote the text (see codec._loads)."""
     try:
         return datetime.fromisoformat(text)
     except ValueError:
-        raise InvalidProofError("timestamp is not a real date") from None
+        return None

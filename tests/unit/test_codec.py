@@ -259,6 +259,39 @@ def test_a_json_error_does_not_hang_on_to_the_document(raw: bytes) -> None:
     assert caught.value.__cause__ is None
 
 
+def contexts(error: BaseException | None) -> list[BaseException]:
+    """An error, and every error it keeps a reference to."""
+    found: list[BaseException] = []
+    while error is not None:
+        found.append(error)
+        error = error.__cause__ or error.__context__
+    return found
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda d: d["subject"].update(filename="SECRET\ud800"),
+        lambda d: d["log"]["tree_head"].update(timestamp="2026-13-45T09:30:00Z"),
+        lambda d: d.update(anchors=[{"type": "rfc3161", "tsa": "a", "token": "SECRET\u00e9A"}]),
+        lambda d: d.update(anchors=[{"type": "rfc3161", "tsa": "a", "token": "SECRET-A"}]),
+    ],
+)
+def test_an_error_does_not_hang_on_to_the_field(
+    document: Document, change: Callable[[Document], None]
+) -> None:
+    """ "from None" hides the previous error but keeps it, and with it what it quotes."""
+    change(document)
+
+    with pytest.raises(InvalidProofError) as caught:
+        decode_proof(dump(document))
+
+    for error in contexts(caught.value):
+        held = repr((error.args, getattr(error, "object", None)))
+        assert "SECRET" not in held
+        assert "2026-13" not in held
+
+
 def test_input_size_is_bounded(document: Document) -> None:
     raw = dump(document)
 

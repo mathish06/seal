@@ -133,7 +133,7 @@ def _check_filename(name: str) -> None:
         raise InvalidProofError(f"filename must have 1 to {MAX_FILENAME_LENGTH} characters")
     if name in {".", ".."} or not _FORBIDDEN_IN_FILENAME.isdisjoint(name):
         raise InvalidProofError("filename must not contain a path")
-    try:
-        name.encode("utf-8")
-    except UnicodeEncodeError:
-        raise InvalidProofError("filename is not valid Unicode") from None
+    # Lone surrogates: the only characters UTF-8 cannot write. Encoding the name would find
+    # them too, but its error would keep the name (see codec._loads).
+    if any("\ud800" <= character <= "\udfff" for character in name):
+        raise InvalidProofError("filename is not valid Unicode")

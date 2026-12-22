@@ -20,6 +20,7 @@ TOKEN = base64.b64encode(b"placeholder token").decode()
 PENDING = {"type": "opentimestamps", "status": "pending", "ots": OTS}
 CONFIRMED = {**PENDING, "status": "confirmed", "block_header": bytes(range(80)).hex()}
 STAMPED = {"type": "rfc3161", "tsa": "freetsa.org", "token": TOKEN}
+LARGEST = base64.b64encode(bytes(16 * 1024)).decode()
 TOO_LARGE = base64.b64encode(bytes(16 * 1024 + 1)).decode()
 
 VALID: dict[str, Any] = {
@@ -28,6 +29,7 @@ VALID: dict[str, Any] = {
     "stamped": [STAMPED],
     "pending and stamped": [PENDING, STAMPED],
     "confirmed and stamped": [CONFIRMED, STAMPED],
+    "token of 16384 bytes": [{**STAMPED, "token": LARGEST}],
 }
 INVALID: dict[str, Any] = {
     "null instead of no anchors": None,
