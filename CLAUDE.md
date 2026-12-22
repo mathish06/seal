@@ -96,7 +96,7 @@ Dépendances entre modules : `core` ← `log` ← `api`/`cli` ; `signers` et `an
 
 ## Publication et licences
 
-- Dépôt **privé jusqu'à la fin du jalon 3**. Le passage en public suit l'étape « Publication » de `docs/ARCHITECTURE.md` §7 (README, SECURITY.md, CLA, scan gitleaks, protection de `main`). Ne jamais changer la visibilité du dépôt sans ma demande explicite.
+- Dépôt **privé jusqu'à la fin du jalon 6**. Le passage en public suit l'étape « Publication » de `docs/ARCHITECTURE.md` §7 (README, SECURITY.md, CLA, scan gitleaks, protection de `main`). Ne jamais changer la visibilité du dépôt sans ma demande explicite.
 - Licences : AGPL-3.0-or-later pour le projet, Apache-2.0 pour `verifier/`.
 - Un CLA sera requis pour toute contribution externe : ne pas merger de contribution externe sans lui.
 
@@ -106,7 +106,7 @@ Dépendances entre modules : `core` ← `log` ← `api`/`cli` ; `signers` et `an
 Choix du jalon (validés) : le format de preuve reste en `version: 1` (`log_id` et `signature` y étaient réservés) ; une clé = un journal, comme Certificate Transparency (changer de clé, c'est ouvrir un nouveau journal) ; clé privée dans un fichier `0600` non chiffré à côté du journal, refusée si d'autres peuvent la lire, jamais affichée ; schéma de journal v2, un journal v1 est refusé ; Ed25519 (`cryptography`) uniquement dans les tests, comme signataire rapide.
 Fini quand : une tête altérée ou signée par une autre clé est rejetée, les vecteurs de têtes signées sont figés, la CI est verte.
 
-Jalon 1 (Core) : terminé, PR #1. Jalon 2 (Journal) : terminé, PR #2 et #3. Jalon 3 (Signatures) : terminé, PR #4 ; corrections de durabilité de la preuve et de `seal log check --key` ensuite. Prochaine étape : « Publication » (`docs/ARCHITECTURE.md` §7).
+Jalon 1 (Core) : terminé, PR #1. Jalon 2 (Journal) : terminé, PR #2 et #3. Jalon 3 (Signatures) : terminé, PR #4 ; corrections de durabilité de la preuve et de `seal log check --key` ensuite. Prochaine étape : jalon 4 (Ancrages). L'étape « Publication » vient après le jalon 6 (`docs/ARCHITECTURE.md` §7).
 
 ## Décisions ouvertes — ne pas trancher seul
 
