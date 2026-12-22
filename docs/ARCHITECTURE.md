@@ -202,22 +202,24 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
    - **liboqs** : la bibliothèque C est construite par `scripts/install-liboqs.sh` à un commit épinglé (0.17.0, SLH-DSA seul). Seal la cherche avant d'importer `liboqs-python`, qui sinon la téléchargerait et la compilerait d'elle-même, et refuse une autre version. Ed25519 (`cryptography`, dépendance de développement) ne sert qu'aux tests, comme signataire rapide ; seal ne l'accepte jamais.
    - **Limite** : la date reste celle qu'affirme le détenteur de la clé ; seuls les ancrages (jalon 4) la rendront vérifiable par un tiers.
 
-   **Étape « Publication »** (entre les jalons 3 et 4 ; le dépôt reste privé jusque-là), dans cet ordre :
-   - `README.md` : pitch, GIF, schéma, threat model, usage, statut, avertissement « non audité » ;
-   - `SECURITY.md` ;
-   - texte du CLA et `CONTRIBUTING.md` qui y renvoie ;
-   - scan `gitleaks` de tout l'historique git ;
-   - description et topics GitHub ;
-   - passage du dépôt en public, puis protection de `main` (checks `quality` et `security` obligatoires).
-
-   Fini quand : le dépôt est public, le scan ne remonte rien et `main` refuse un merge dont un check échoue.
-
 4. **Ancrages** : OpenTimestamps + RFC 3161, `seal upgrade`.
    Fini quand : une preuve passe de `pending` à `confirmed` sur un vrai bloc Bitcoin.
 5. **API + vérificateur autonome**.
    Fini quand : le vérificateur valide une preuve sans importer le package `seal`.
 6. **Page web de démo** : hash côté navigateur, GIF de la démo web ajouté au README.
    Fini quand : la démo « un pixel modifié → ALTÉRÉ » tourne en ligne.
+
+   **Étape « Publication »** (après le jalon 6 ; le dépôt reste privé jusque-là, pour ne le montrer qu'une fois la date prouvée par les ancrages et la démo en ligne), dans cet ordre :
+   - `README.md` : pitch, GIF, schéma, threat model, usage, statut, avertissement « non audité » ;
+   - `SECURITY.md` ;
+   - texte du CLA, au nom de Mathis Haba, et `CONTRIBUTING.md` qui y renvoie ;
+   - scan `gitleaks` de tout l'historique git ;
+   - description et topics GitHub ;
+   - passage du dépôt en public, puis protection de `main` (checks `quality` et `security` obligatoires).
+
+   Décisions prises : l'historique git est publié tel quel, adresses e-mail des commits comprises ; le projet est publié sous le nom « Seal », toujours provisoire.
+
+   Fini quand : le dépôt est public, le scan ne remonte rien et `main` refuse un merge dont un check échoue.
 
 **Conventions** : `main` toujours verte, une branche par jalon, Conventional Commits, CI GitHub Actions (ruff, mypy strict, pytest + hypothesis), une issue par tâche, un milestone GitHub par jalon. Dépôt privé jusqu'à l'étape « Publication » ; d'ici là, le hook pre-push local compense en partie l'absence de protection de branche, et on vérifie que la CI est verte avant tout merge.
 
