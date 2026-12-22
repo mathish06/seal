@@ -102,7 +102,7 @@ Fichier `.seal.json` autonome. Octets en hexadécimal (base64 pour les jetons d'
     }
   },
   "anchors": [
-    { "type": "opentimestamps", "status": "pending", "ots": "<base64>" },
+    { "type": "opentimestamps", "status": "confirmed", "ots": "<base64>", "block_header": "<80 octets hex>" },
     { "type": "rfc3161", "tsa": "freetsa.org", "token": "<base64>" }
   ]
 }
@@ -113,7 +113,7 @@ Règles :
 - Le sel reste dans la preuve, jamais dans le journal public.
 - Ce qui est ancré, c'est le `root_hash` d'une tête de journal ; un ancrage couvre toutes ses entrées.
 - L'ancrage OpenTimestamps passe de `pending` à `confirmed` via `seal upgrade`.
-- Tant que les ancrages (jalon 4) ne sont pas vérifiables, une preuve qui contient `anchors` est **refusée** : un champ qu'on ne sait pas vérifier n'est jamais ignoré.
+- Tant que `seal verify` ne sait pas vérifier les ancrages (jalon 4, en cours), il lit le champ `anchors` mais **refuse** toute preuve qui en contient : un champ qu'on ne sait pas vérifier n'est jamais ignoré.
 - `log_id` et `tree_head.signature` vont ensemble (tous deux ou aucun). Une preuve signée n'est jamais acceptée sans la clé publique de son journal, et une clé n'accepte jamais une preuve non signée. La CLI refuse une preuve non signée sauf avec `--allow-unsigned` : sans cela, le code de sortie 0 voudrait dire « signature vérifiée » pour une preuve et « rien de vérifié » pour une autre. `--key` et `--log` donnés ensemble doivent désigner le même journal.
 
 Valeurs acceptées en version 1 (toute autre valeur rend la preuve invalide) :
@@ -123,6 +123,10 @@ Valeurs acceptées en version 1 (toute autre valeur rend la preuve invalide) :
 - **Horodatage** : UTC à la seconde, sous la forme `2026-12-12T09:30:00Z`. Date et heure réelles : années 0001 à 9999, heures 00 à 23, secondes 00 à 59 (pas de seconde intercalaire).
 - **Entiers** : de 0 à 2^53 − 1, sans décimale ni exposant ; `-0` est refusé.
 - **Chemin d'inclusion** : 64 éléments maximum.
+- **Ancrages** : `anchors` est absent s'il n'y en a aucun (ni `null`, ni tableau vide) ; sinon un ancrage de chaque type au plus, `opentimestamps` avant `rfc3161`.
+  - `opentimestamps` : `status` vaut `pending`, ou `confirmed` avec en plus `block_header`, l'en-tête du bloc Bitcoin (80 octets, 160 chiffres hexadécimaux), qui permet de vérifier la date hors ligne.
+  - `rfc3161` : `tsa` est le nom de l'autorité (1 à 253 caractères parmi `a-z`, `0-9`, `.` et `-`), jamais utilisé comme adresse.
+  - `ots` et `token` : base64 standard avec remplissage, dans sa seule écriture canonique, 1 octet à 16 Kio une fois décodés.
 - **Taille du fichier de preuve** : 256 Kio maximum.
 
 ## 6. Structure du repo et stack
@@ -156,8 +160,8 @@ seal/
 | --- | --- |
 | Hashing | `hashlib` (SHA-256), `blake3` |
 | Signatures post-quantiques | `liboqs-python` (SLH-DSA) |
-| Ancrage Bitcoin | `opentimestamps-client` |
-| Horodatage RFC 3161 | `rfc3161ng` |
+| Ancrage Bitcoin | `opentimestamps` |
+| Horodatage RFC 3161 | `rfc3161-client` |
 | JSON canonique | `rfc8785` |
 | API | FastAPI + SQLite |
 | CLI | Typer |
@@ -204,6 +208,13 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
 
 4. **Ancrages** : OpenTimestamps + RFC 3161, `seal upgrade`.
    Fini quand : une preuve passe de `pending` à `confirmed` sur un vrai bloc Bitcoin.
+
+   Décisions prises pour ce jalon :
+   - **Format de preuve inchangé (`version: 1`)** : `anchors` y était réservé, et les versions précédentes de Seal refusent une preuve ancrée.
+   - **Bibliothèques** : `rfc3161-client` (Trail of Bits) au lieu de `rfc3161ng`, sans nouvelle version depuis 2020 ; `opentimestamps` au lieu de `opentimestamps-client`, un outil en ligne de commande aux dépendances inutiles ici.
+   - **En-tête du bloc Bitcoin dans la preuve** : obtenu auprès de deux explorateurs qui doivent concorder, puis vérifié hors ligne par sa preuve de travail, avec un seuil minimal. Un faux coûte très cher, mais l'en-tête seul ne prouve pas que le bloc est dans la vraie chaîne : le hash du bloc est affiché pour être comparé.
+   - **Rien ne part sur le réseau sans demande** : `seal file --anchor` ou `seal upgrade`. `seal verify` reste hors ligne.
+
 5. **API + vérificateur autonome**.
    Fini quand : le vérificateur valide une preuve sans importer le package `seal`.
 6. **Page web de démo** : hash côté navigateur, GIF de la démo web ajouté au README.
