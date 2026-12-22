@@ -4,6 +4,7 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from seal.core.anchor import Anchor, check_anchor_order
 from seal.core.digests import DIGEST_SIZE, SALT_SIZE, FileDigests
 from seal.core.errors import InvalidProofError
 from seal.core.merkle import HASH_SIZE
@@ -106,10 +107,14 @@ class LogEntry:
 
 @dataclass(frozen=True, slots=True)
 class Proof:
-    """A version 1 proof."""
+    """A version 1 proof. Its anchors, if any, are about the root hash of its tree head."""
 
     subject: Subject
     log: LogEntry
+    anchors: tuple[Anchor, ...] = ()
+
+    def __post_init__(self) -> None:
+        check_anchor_order(self.anchors)
 
 
 def _check_length(value: bytes, size: int, name: str) -> None:

@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from hypothesis import given
 from hypothesis import strategies as st
 
+from seal.core.anchor import OpenTimestampsAnchor, Rfc3161Anchor
 from seal.core.codec import decode_proof, encode_proof
 from seal.core.digests import FileDigests
 from seal.core.errors import InvalidProofError, UnsupportedVersionError
@@ -19,6 +20,21 @@ filenames = st.text(
 ).filter(lambda name: name not in {".", ".."})
 timestamps = st.datetimes(min_value=datetime(1, 1, 1), timezones=st.just(UTC)).map(
     lambda value: value.replace(microsecond=0)
+)
+tokens = st.binary(min_size=1, max_size=200)
+ots_anchors = st.builds(
+    OpenTimestampsAnchor,
+    ots=tokens,
+    block_header=st.none() | st.binary(min_size=80, max_size=80),
+)
+rfc3161_anchors = st.builds(
+    Rfc3161Anchor, tsa=st.from_regex(r"[a-z0-9.-]{1,253}", fullmatch=True), token=tokens
+)
+anchors = st.one_of(
+    st.just(()),
+    st.tuples(ots_anchors),
+    st.tuples(rfc3161_anchors),
+    st.tuples(ots_anchors, rfc3161_anchors),
 )
 proofs = st.builds(
     Proof,
@@ -35,6 +51,7 @@ proofs = st.builds(
         inclusion_path=st.lists(hashes, max_size=64).map(tuple),
         tree_head=st.builds(TreeHead, tree_size=integers, root_hash=hashes, timestamp=timestamps),
     ),
+    anchors=anchors,
 )
 
 

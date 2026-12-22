@@ -223,14 +223,6 @@ def test_other_formats_are_refused(document: Document) -> None:
         decode_proof(dump(document))
 
 
-def test_anchors_are_refused_until_they_can_be_checked(document: Document) -> None:
-    """Accepting what cannot be checked yet would overstate what VALID means."""
-    document["anchors"] = []
-
-    with pytest.raises(InvalidProofError, match=r"anchors.*cannot be verified"):
-        decode_proof(dump(document))
-
-
 @pytest.mark.parametrize(
     "raw",
     [

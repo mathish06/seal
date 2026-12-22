@@ -52,7 +52,11 @@ def verify_proof(
     - With neither, only the single-entry tree of seal_digests is accepted.
     A signed proof is never accepted without a key: a signature that is not checked
     would make VALID mean more than it does. The filename is never authenticated.
+    A proof with anchors is refused: nothing checks them yet, and ignoring them would let
+    a forged one pass as verified.
     """
+    if proof.anchors:
+        raise InvalidProofError("anchors cannot be verified yet")
     log, head = proof.log, proof.log.tree_head
     if trusted_key is not None:
         check_head_signature(head, log.log_id, trusted_key)

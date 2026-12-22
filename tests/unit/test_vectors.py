@@ -140,6 +140,17 @@ def test_invalid_proofs(case: Case) -> None:
         check_proof(case)
 
 
+@pytest.mark.parametrize("case", load("anchor_format.json")["valid"], ids=name_of)
+def test_well_formed_anchors(case: Case) -> None:
+    assert encode_proof(decode_proof(case["proof"].encode())).decode() == case["proof"]
+
+
+@pytest.mark.parametrize("case", load("anchor_format.json")["invalid"], ids=name_of)
+def test_malformed_anchors(case: Case) -> None:
+    with pytest.raises(InvalidProofError):
+        decode_proof(case["proof"].encode())
+
+
 SIGNED = load("signed_heads.json")
 
 
