@@ -125,7 +125,7 @@ Valeurs acceptées en version 1 (toute autre valeur rend la preuve invalide) :
 - **Chemin d'inclusion** : 64 éléments maximum.
 - **Ancrages** : `anchors` est absent s'il n'y en a aucun (ni `null`, ni tableau vide) ; sinon un ancrage de chaque type au plus, `opentimestamps` avant `rfc3161`.
   - `opentimestamps` : `status` vaut `pending`, ou `confirmed` avec en plus `block_header`, l'en-tête du bloc Bitcoin (80 octets, 160 chiffres hexadécimaux), qui permet de vérifier la date hors ligne.
-  - `rfc3161` : `tsa` est le nom de l'autorité (1 à 253 caractères parmi `a-z`, `0-9`, `.` et `-`), jamais utilisé comme adresse.
+  - `rfc3161` : `tsa` est le nom de l'autorité (1 à 253 caractères parmi `a-z`, `0-9`, `.` et `-`), jamais utilisé comme adresse. `token` est la réponse complète de l'autorité (`TimeStampResp`, DER) ; elle date `SHA-256(root_hash)`, `root_hash` étant pris comme 32 octets bruts.
   - `ots` et `token` : base64 standard avec remplissage, dans sa seule écriture canonique, 1 octet à 16 Kio une fois décodés.
 - **Taille du fichier de preuve** : 256 Kio maximum.
 
