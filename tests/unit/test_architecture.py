@@ -13,6 +13,7 @@ import seal.signers
 CORE_FILES = sorted(Path(seal.core.__file__).parent.glob("**/*.py"))
 SIGNER_FILES = sorted(Path(seal.signers.__file__).parent.glob("**/*.py"))
 ALLOWED_IMPORTS = {
+    "base64",
     "blake3",
     "collections",
     "dataclasses",

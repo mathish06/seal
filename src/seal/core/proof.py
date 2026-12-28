@@ -4,6 +4,7 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from seal.core.anchor import Anchor, check_anchor_order
 from seal.core.digests import DIGEST_SIZE, SALT_SIZE, FileDigests
 from seal.core.errors import InvalidProofError
 from seal.core.merkle import HASH_SIZE
@@ -106,10 +107,14 @@ class LogEntry:
 
 @dataclass(frozen=True, slots=True)
 class Proof:
-    """A version 1 proof."""
+    """A version 1 proof. Its anchors, if any, are about the root hash of its tree head."""
 
     subject: Subject
     log: LogEntry
+    anchors: tuple[Anchor, ...] = ()
+
+    def __post_init__(self) -> None:
+        check_anchor_order(self.anchors)
 
 
 def _check_length(value: bytes, size: int, name: str) -> None:
@@ -128,7 +133,7 @@ def _check_filename(name: str) -> None:
         raise InvalidProofError(f"filename must have 1 to {MAX_FILENAME_LENGTH} characters")
     if name in {".", ".."} or not _FORBIDDEN_IN_FILENAME.isdisjoint(name):
         raise InvalidProofError("filename must not contain a path")
-    try:
-        name.encode("utf-8")
-    except UnicodeEncodeError:
-        raise InvalidProofError("filename is not valid Unicode") from None
+    # Lone surrogates: the only characters UTF-8 cannot write. Encoding the name would find
+    # them too, but its error would keep the name (see codec._loads).
+    if any("\ud800" <= character <= "\udfff" for character in name):
+        raise InvalidProofError("filename is not valid Unicode")

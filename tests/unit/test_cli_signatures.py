@@ -370,3 +370,25 @@ def test_a_huge_key_file_is_not_loaded(
 
     assert run("log", "check", *kept, "--key", huge).exit_code == 2
     assert sizes == [MAX_PUBLIC_KEY_SIZE + 1]
+
+
+@pytest.mark.parametrize("options", ["none", "log", "key", "unsigned"])
+def test_a_proof_with_an_anchor_gives_no_verdict_yet(
+    sealed: Path, tmp_path: Path, private_log: Path, options: str
+) -> None:
+    key = public_key_of(None, tmp_path / "log.pub")
+    arguments = {
+        "none": (),
+        "log": ("--log", private_log),
+        "key": ("--key", key),
+        "unsigned": ("--allow-unsigned",),
+    }[options]
+    assert run("verify", sealed, *arguments).exit_code == 0
+    anchor = {"type": "rfc3161", "tsa": "freetsa.org", "token": "AAAA"}
+    edit_proof(sealed, lambda document: document.update(anchors=[anchor]))
+
+    result = run("verify", sealed, *arguments)
+
+    assert result.exit_code == 2
+    assert "anchors cannot be verified yet" in result.output
+    assert "VALID:" not in result.output
