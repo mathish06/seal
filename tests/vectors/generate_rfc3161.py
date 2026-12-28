@@ -33,11 +33,7 @@ def fetch(url: str) -> bytes:
 
 
 def query_tsa(data: bytes) -> bytes:
-    """One real time-stamp request. `data` need not be a valid request: FreeTSA replies
-
-    with a PKIStatus of its own either way, which is exactly what the "rejected" vector
-    below needs.
-    """
+    """One real time-stamp request. FreeTSA also answers invalid ones, with a rejection."""
     request = urllib.request.Request(
         URL,
         data=data,
@@ -80,6 +76,10 @@ def main(target: Path) -> None:
     decoded = rfc3161.decode_timestamp_response(valid_token)
     if rfc3161.PKIStatus(decoded.status) != rfc3161.PKIStatus.GRANTED:
         raise RuntimeError(f"freetsa did not grant the vector request: {decoded.status_string}")
+    sha512_query = rfc3161.TimestampRequestBuilder(
+        data=ROOT_HASH, hash_algorithm=rfc3161.HashAlgorithm.SHA512
+    ).build()
+    sha512_token = query_tsa(sha512_query.as_bytes())
     rejected_token = query_tsa(b"not a time-stamp request")
     ca_cert_pem = fetch(CACERT_URL).decode("ascii")
 
@@ -113,6 +113,12 @@ def main(target: Path) -> None:
             "root_hash": ROOT_HASH.hex(),
             "token": valid_token.hex(),
             "roots": "other",
+        },
+        {
+            "reason": "imprint is SHA-512 of the root hash",
+            "root_hash": ROOT_HASH.hex(),
+            "token": sha512_token.hex(),
+            "roots": "ca",
         },
     ]
     vectors = {
