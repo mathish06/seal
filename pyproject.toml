@@ -8,8 +8,12 @@ license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "blake3>=1.0.12",
+    # The certificate types of RFC 3161 roots (seal never signs with it).
+    "cryptography>=51.0.1",
     # Exact: it must match the liboqs C library pinned in scripts/install-liboqs.sh.
     "liboqs-python==0.17.0",
+    # Reads and writes .ots files only: seal does its own network requests.
+    "opentimestamps>=0.5.0",
     "rfc3161-client>=1.0.9",
     "rfc8785>=0.1.4",
     "typer>=0.29.3",
@@ -33,8 +37,6 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "bandit>=1.9.4",
-    # Ed25519, a fast signer for tests only: seal itself signs with SLH-DSA.
-    "cryptography>=51.0.1",
     "hypothesis>=6.173.2",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
@@ -78,10 +80,10 @@ strict = true
 python_version = "3.12"
 files = ["src", "tests"]
 
-# liboqs-python ships no type information: seal.signers.slh_dsa converts every value it
-# returns to a precise type.
+# liboqs-python and opentimestamps ship no type information: seal.signers.slh_dsa and
+# seal.anchors.opentimestamps convert what they return to precise types.
 [[tool.mypy.overrides]]
-module = ["oqs", "oqs.*"]
+module = ["oqs", "oqs.*", "opentimestamps", "opentimestamps.*", "bitcoin.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
