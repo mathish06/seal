@@ -3,12 +3,13 @@
 
 An anchor covers the root hash only, so one anchor dates every entry of that tree. It is
 kept as opaque bytes here: reading a token or an OpenTimestamps file, and deciding
-whether it is worth anything, is the work of a verifier outside the core.
+whether it is worth anything, is the work of an AnchorVerifier outside the core.
 """
 
 import re
 from dataclasses import dataclass, field
-from typing import Final
+from datetime import datetime
+from typing import Final, Protocol
 
 from seal.core.errors import InvalidProofError
 
@@ -57,6 +58,27 @@ class Rfc3161Anchor:
 
 
 type Anchor = OpenTimestampsAnchor | Rfc3161Anchor
+
+
+@dataclass(frozen=True, slots=True)
+class AnchorDate:
+    """What a checked anchor says: the time by which the root hash existed.
+
+    No time means a pending anchor, which dates nothing. `authority` names who time-stamped,
+    `block_hash` the Bitcoin block: one of them says where the date comes from.
+    """
+
+    time: datetime | None
+    authority: str | None = None
+    block_hash: bytes | None = None
+
+
+class AnchorVerifier(Protocol):
+    """Checks anchors, offline."""
+
+    def verify(self, anchor: Anchor, root_hash: bytes) -> AnchorDate:
+        """Raise SealError unless `anchor` holds for `root_hash`."""
+        ...
 
 
 def anchor_type(anchor: Anchor) -> str:

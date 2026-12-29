@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from anchor_services import Services
 from fake_keys import ED25519, ED25519_SIZES, Ed25519Signer, verify_ed25519
 
 from seal.core.digests import hash_chunks
@@ -132,3 +133,15 @@ def other_signer(ed25519: None) -> Ed25519Signer:
 def trust() -> Callable[[Ed25519Signer], TrustedKey]:
     """trust(signer): the key of that signer, as a verifier who trusts it holds it."""
     return lambda signer: TrustedKey(key=signer.public_key, verify=verify_ed25519)
+
+
+@pytest.fixture
+def document_file(tmp_path: Path) -> Path:
+    path = tmp_path / "secret-contract.pdf"
+    path.write_bytes(b"hello world")
+    return path
+
+
+@pytest.fixture
+def services(monkeypatch: pytest.MonkeyPatch) -> Services:
+    return Services(monkeypatch)

@@ -249,13 +249,13 @@ def test_the_largest_proof_fits_in_the_size_limit(proof: Proof) -> None:
 
 
 @pytest.mark.parametrize("anchors", [(PENDING,), (CONFIRMED,), (STAMPED,), (PENDING, STAMPED)])
-def test_verify_refuses_anchors_until_it_can_check_them(
+def test_verify_refuses_anchors_it_has_nothing_to_check_with(
     proof: Proof, anchors: tuple[Any, ...]
 ) -> None:
     """Without this, a forged anchor would pass as verified."""
     verify_proof(proof, proof.subject.digests)
 
-    with pytest.raises(InvalidProofError, match="anchors cannot be verified yet"):
+    with pytest.raises(InvalidProofError, match="anchor verifier"):
         verify_proof(replace(proof, anchors=anchors), proof.subject.digests)
 
 
@@ -274,7 +274,7 @@ def test_a_trusted_key_does_not_excuse_anchors(
     trusted_head = head if with_head else None
     verify_proof(signed, proof.subject.digests, trusted_head, trust(signer))
 
-    with pytest.raises(InvalidProofError, match="anchors cannot be verified yet"):
+    with pytest.raises(InvalidProofError, match="anchor verifier"):
         verify_proof(
             replace(signed, anchors=(anchor,)), proof.subject.digests, trusted_head, trust(signer)
         )
@@ -284,5 +284,5 @@ def test_a_trusted_head_does_not_excuse_anchors(proof: Proof) -> None:
     head = proof.log.tree_head
     verify_proof(proof, proof.subject.digests, head)
 
-    with pytest.raises(InvalidProofError, match="anchors cannot be verified yet"):
+    with pytest.raises(InvalidProofError, match="anchor verifier"):
         verify_proof(replace(proof, anchors=(STAMPED,)), proof.subject.digests, head)
