@@ -126,6 +126,7 @@ Valeurs acceptées en version 1 (toute autre valeur rend la preuve invalide) :
 - **Ancrages** : `anchors` est absent s'il n'y en a aucun (ni `null`, ni tableau vide) ; sinon un ancrage de chaque type au plus, `opentimestamps` avant `rfc3161`.
   - `opentimestamps` : `status` vaut `pending`, ou `confirmed` avec en plus `block_header`, l'en-tête du bloc Bitcoin (80 octets, 160 chiffres hexadécimaux), qui permet de vérifier la date hors ligne.
   - `rfc3161` : `tsa` est le nom de l'autorité (1 à 253 caractères parmi `a-z`, `0-9`, `.` et `-`), jamais utilisé comme adresse. `token` est la réponse complète de l'autorité (`TimeStampResp`, DER) ; elle date `SHA-256(root_hash)`, `root_hash` étant pris comme 32 octets bruts.
+  - `ots` est un fichier `.ots` détaché standard sur `SHA-256(root_hash)` : le même choix que pour le RFC 3161, et ce que calcule `ots` quand on lui donne les 32 octets du `root_hash` comme fichier.
   - `ots` et `token` : base64 standard avec remplissage, dans sa seule écriture canonique, 1 octet à 16 Kio une fois décodés.
 - **Taille du fichier de preuve** : 256 Kio maximum.
 
@@ -213,6 +214,13 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
    - **Format de preuve inchangé (`version: 1`)** : `anchors` y était réservé, et les versions précédentes de Seal refusent une preuve ancrée.
    - **Bibliothèques** : `rfc3161-client` (Trail of Bits) au lieu de `rfc3161ng`, sans nouvelle version depuis 2020 ; `opentimestamps` au lieu de `opentimestamps-client`, un outil en ligne de commande aux dépendances inutiles ici.
    - **En-tête du bloc Bitcoin dans la preuve** : obtenu auprès de deux explorateurs qui doivent concorder, puis vérifié hors ligne par sa preuve de travail, avec un seuil minimal. Un faux coûte très cher, mais l'en-tête seul ne prouve pas que le bloc est dans la vraie chaîne : le hash du bloc est affiché pour être comparé.
+   - **Explorateurs** : `blockstream.info` et `mempool.space`, qui doivent donner le même en-tête. Un bloc n'est retenu qu'à partir de 6 confirmations chez les deux.
+   - **Difficulté minimale** : 5×10¹³ (environ 1 GWh de minage pour un faux, plus la récompense d'un vrai bloc). Les blocs moins difficiles, donc ceux d'avant 2023, sont refusés ; si la difficulté du réseau repassait sous ce seuil, des preuves honnêtes le seraient aussi.
+   - **Calendriers** : un nouvel horodatage est envoyé aux quatre agrégateurs par défaut d'OpenTimestamps (trois opérateurs), avec un nonce aléatoire, et une seule réponse suffit. `seal upgrade` ne contacte une adresse lue dans une preuve que si elle figure dans la liste fixe de leurs quatre calendriers.
+   - **Une preuve confirmée ne garde que le chemin vers son bloc** : les branches en attente des autres calendriers ne servent plus, et rien ne vérifierait leurs octets.
+   - **Limites** : la hauteur de bloc écrite dans le `.ots` ne peut pas être vérifiée hors ligne et n'est ni utilisée ni affichée ; l'heure d'un bloc est celle de l'horloge du mineur, que le réseau ne contraint qu'à environ 2 heures près.
+   - **Réseau** : les requêtes passent toutes par `seal.anchors.http` (https, sans redirection, taille bornée) ; la bibliothèque `opentimestamps` ne sert qu'à lire et écrire le format. La durée n'est pas strictement bornée : un serveur connu et hostile peut retenir la commande en envoyant ses en-têtes au compte-gouttes, et il faut alors l'interrompre.
+   - **Un calendrier hostile ne gâche pas l'ancre** : à l'envoi, seuls les chemins vers un calendrier connu sont gardés de chaque réponse ; à la complétion, les blocs proposés sont essayés à tour de rôle, réponse par réponse. Un en-tête daté d'avant 2023 est refusé : aucun bloc n'atteignait alors le seuil.
    - **Rien ne part sur le réseau sans demande** : `seal file --anchor` ou `seal upgrade`. `seal verify` reste hors ligne.
 
 5. **API + vérificateur autonome**.
