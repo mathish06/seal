@@ -23,7 +23,8 @@ from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.x509 import Certificate, load_pem_x509_certificates
 
 from seal.anchors.errors import AnchorError
-from seal.anchors.rfc3161 import _OPENER, request_anchor, verify_anchor
+from seal.anchors.http import _OPENER
+from seal.anchors.rfc3161 import request_anchor, verify_anchor
 from seal.core.anchor import MAX_ANCHOR_SIZE, Rfc3161Anchor
 
 Case = dict[str, Any]
