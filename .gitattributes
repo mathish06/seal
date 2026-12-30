@@ -1,0 +1,2 @@
+# A sealed file: its bytes must not change on checkout.
+web/public/demo/* -text

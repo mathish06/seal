@@ -7,307 +7,276 @@
          not stop everything a script could try, such as leaving the page or WebRTC. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
-    <title>Seal: change one pixel, and the seal breaks</title>
-    <meta
-      name="description"
-      content="Check in your browser that a file is the one that was sealed, byte for byte."
-    />
+    <meta name="color-scheme" content="dark" />
+    <title>Seal: is this still the file that was sealed?</title>
+    <meta name="description" content="Check in your browser that a file is the one that was sealed, byte for byte." />
     <link rel="stylesheet" href="style.css" />
     <script type="module" src="page.js"></script>
   </head>
   <body>
     <header>
-      <p id="brand" class="brand"><span class="visually-hidden">Seal</span></p>
-      <nav aria-label="On this page">
-        <a href="#how">How it works</a>
-        <a href="#bitcoin">Bitcoin</a>
-        <a href="#quantum">Post-quantum</a>
-        <a href="#attempts">Security</a>
-        <a href="#check-title">Check a file</a>
-      </nav>
+      <div class="wrap">
+        <a class="brand" href="index.html">Seal</a>
+        <nav aria-label="Site">
+          <a href="#how">How it works</a>
+          <a href="#security">Security</a>
+          <a href="#limits">Limits</a>
+          <a href="technical.html">Technical detail</a>
+        </nav>
+      </div>
     </header>
 
-    <main>
-      <section class="demo" aria-labelledby="demo-title">
-        <div class="frame">
-          <canvas
-            id="picture"
-            tabindex="0"
-            role="application"
-            aria-describedby="cursor"
-            aria-label="A seal lying on an ice floe, in large pixels. Move with the arrow keys, change a pixel with Enter."
-          ></canvas>
-          <p id="cursor" class="visually-hidden" aria-live="polite"></p>
-        </div>
-        <div class="side">
-          <h1 id="demo-title">This picture is sealed. Change one pixel.</h1>
-          <p class="lead">
-            Seal lets you show that a file already existed by a given date, and is still the same to
-            the byte, without publishing it.
-          </p>
+    <main class="wrap">
+      <div class="hero">
+        <h1>Is this still the file that was sealed?</h1>
+        <div>
+          <p>Seal shows that a file already existed by a given date, without publishing it.</p>
           <p id="notice" class="notice">
-            Pre-release, <a href="#status">not independently audited yet</a>. Do not rely on it for
+            Pre-release, <a href="#status">not independently audited</a>. Do not rely on it for
             legal evidence today.
           </p>
-          <div id="demo-verdict" class="verdict" aria-live="polite"></div>
-          <button id="restore" type="button" disabled>Restore the picture</button>
         </div>
-        <dl class="digests">
+      </div>
+
+      <div class="tool">
+        <div id="drop" class="drop">
+          <h2>Drop a file, its proof and the public key of the log</h2>
+          <ul class="files">
+            <li class="file">
+              <bdi id="name-file"></bdi>
+              <label class="change">
+                Change<span class="visually-hidden"> the file</span>
+                <input id="choose-file" type="file" />
+              </label>
+            </li>
+            <li class="log">
+              <bdi id="name-proof"></bdi>
+              <label class="change">
+                Change<span class="visually-hidden"> the proof</span>
+                <input id="choose-proof" type="file" />
+              </label>
+            </li>
+            <li class="signature">
+              <bdi id="name-key"></bdi>
+              <label class="change">
+                Change<span class="visually-hidden"> the public key</span>
+                <input id="choose-key" type="file" />
+              </label>
+            </li>
+          </ul>
+          <label class="pick">Choose files<input id="choose-all" type="file" multiple /></label>
+          <p id="files-note" class="files-note" role="status"></p>
+          <p class="small">
+            Read in your browser: this page sends them nowhere. Get the key from someone you
+            trust, not along with the proof.
+          </p>
+        </div>
+        <div>
+          <div class="switch" role="group" aria-label="Sample contract">
+            <button id="intact" type="button" aria-pressed="false">Sealed contract</button>
+            <button id="altered" type="button" aria-pressed="false">One byte changed</button>
+          </div>
+          <div id="verdict" class="verdict" aria-live="polite"></div>
+          <ul class="checks">
+            <li id="check-0" class="file" data-state="none">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path class="pass" d="M5 13l5 5L20 7" />
+                <path class="fail" d="M6 6l12 12M18 6L6 18" />
+                <path class="none" d="M6 12h12" />
+              </svg>
+              <span><span class="visually-hidden"></span>Digests of the file, SHA-256 and BLAKE3</span>
+            </li>
+            <li id="check-1" class="log" data-state="none">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path class="pass" d="M5 13l5 5L20 7" />
+                <path class="fail" d="M6 6l12 12M18 6L6 18" />
+                <path class="none" d="M6 12h12" />
+              </svg>
+              <span><span class="visually-hidden"></span>Place in the log</span>
+            </li>
+            <li id="check-2" class="signature" data-state="none">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path class="pass" d="M5 13l5 5L20 7" />
+                <path class="fail" d="M6 6l12 12M18 6L6 18" />
+                <path class="none" d="M6 12h12" />
+              </svg>
+              <span><span class="visually-hidden"></span>Post-quantum signature of the log</span>
+            </li>
+            <li class="bitcoin" data-state="none">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path class="none" d="M6 12h12" /></svg>
+              <span>Bitcoin date: not checked by this page</span>
+            </li>
+          </ul>
+        </div>
+        <div class="prints">
+          <p>Sealed</p>
+          <div id="sealed" class="strip"></div>
+          <p>Now</p>
+          <div id="current" class="strip"></div>
+        </div>
+        <div id="details" class="details"></div>
+      </div>
+      <p class="small samples">
+        Sample files: <a href="demo/contract.txt" download>contract</a>,
+        <a href="demo/contract.txt.seal.json" download>proof</a>,
+        <a href="demo/log.pub" download>public key of the log</a>. Each strip shows the 64 bytes
+        of the two digests as colours.
+      </p>
+
+      <section id="how" aria-labelledby="how-title">
+        <div class="intro">
+          <h2 id="how-title">One file, tied to everything around it</h2>
+          <p>
+            Each entry of the log is hashed with its neighbours, up to a single value: the root.
+            Change one entry, and the root changes. The log signs it, and on request, a hash of
+            that signed state is committed to Bitcoin.
+          </p>
+        </div>
+        <div class="tree" tabindex="0" role="group" aria-label="Diagram of the log">
+          <svg viewBox="0 0 1100 330" role="img" aria-labelledby="tree-title">
+            <title id="tree-title">
+              A tree of eight entries. From your file, a path goes up to the root, which is signed,
+              then committed to a Bitcoin block.
+            </title>
+            <path class="link" d="M80 270C80 232 120 232 120 194" />
+            <path class="link" d="M160 270C160 232 120 232 120 194" />
+            <path class="link" d="M320 270C320 232 280 232 280 194" />
+            <path class="link" d="M400 270C400 232 440 232 440 194" />
+            <path class="link" d="M480 270C480 232 440 232 440 194" />
+            <path class="link" d="M560 270C560 232 600 232 600 194" />
+            <path class="link" d="M640 270C640 232 600 232 600 194" />
+            <path class="link" d="M120 194C120 156 200 156 200 118" />
+            <path class="link" d="M440 194C440 156 520 156 520 118" />
+            <path class="link" d="M600 194C600 156 520 156 520 118" />
+            <path class="link" d="M520 118C520 80 360 80 360 42" />
+            <path class="hot" d="M240 270C240 232 280 232 280 194" />
+            <path class="hot" d="M280 194C280 156 200 156 200 118" />
+            <path class="hot" d="M200 118C200 80 360 80 360 42" />
+            <path class="signed" d="M360 42H770" />
+            <path class="anchored" d="M770 42H985" />
+            <circle class="node" cx="80" cy="270" r="7" />
+            <circle class="node" cx="160" cy="270" r="7" />
+            <circle class="own" cx="240" cy="270" r="13" />
+            <circle class="node" cx="320" cy="270" r="7" />
+            <circle class="node" cx="400" cy="270" r="7" />
+            <circle class="node" cx="480" cy="270" r="7" />
+            <circle class="node" cx="560" cy="270" r="7" />
+            <circle class="node" cx="640" cy="270" r="7" />
+            <circle class="node" cx="120" cy="194" r="7" />
+            <circle class="path" cx="280" cy="194" r="9" />
+            <circle class="node" cx="440" cy="194" r="7" />
+            <circle class="node" cx="600" cy="194" r="7" />
+            <circle class="path" cx="200" cy="118" r="9" />
+            <circle class="node" cx="520" cy="118" r="7" />
+            <circle class="path" cx="360" cy="42" r="13" />
+            <circle class="head" cx="770" cy="42" r="15" />
+            <rect class="bitcoin" x="972" y="22" width="40" height="40" rx="11" />
+            <text x="240" y="312">Your file</text>
+            <text x="360" y="20">Root</text>
+            <text x="770" y="88">Signed</text>
+            <text x="992" y="88">Bitcoin block</text>
+          </svg>
+        </div>
+        <div class="steps">
+          <div class="file">
+            <h3>File</h3>
+            <p>Two digests, SHA-256 and BLAKE3, with a random salt. The file is never sent.</p>
+          </div>
+          <div class="log">
+            <h3>Log</h3>
+            <p>It only grows, like the public logs of web certificates (RFC 9162).</p>
+          </div>
+          <div class="signature">
+            <h3>Signature</h3>
+            <p>SLH-DSA, standardised by NIST as FIPS 205 to resist quantum computers.</p>
+          </div>
+          <div class="bitcoin">
+            <h3>Bitcoin</h3>
+            <p>Shows that the file was sealed before a block, give or take two hours.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="security" aria-labelledby="security-title">
+        <h2 id="security-title">What someone could try</h2>
+        <dl class="attempts">
           <div>
-            <dt>SHA-256: <span id="sha256-note"></span></dt>
-            <dd><span>sealed</span><span id="sha256-sealed" class="strip"></span></dd>
-            <dd><span>now</span><span id="sha256-current" class="strip"></span></dd>
+            <dt>Change a sealed file, even by one bit</dt>
+            <dd class="file"><strong>Detected.</strong> Both digests change.</dd>
           </div>
           <div>
-            <dt>BLAKE3: <span id="blake3-note"></span></dt>
-            <dd><span>sealed</span><span id="blake3-sealed" class="strip"></span></dd>
-            <dd><span>now</span><span id="blake3-current" class="strip"></span></dd>
+            <dt>Edit the date in a proof</dt>
+            <dd class="file"><strong>Refused.</strong> The signature no longer matches.</dd>
+          </div>
+          <div>
+            <dt>Make a false proof with one's own key</dt>
+            <dd class="file">
+              <strong>Refused</strong> if you check with the public key of the real log. Get that
+              key from someone you trust.
+            </dd>
+          </div>
+          <div>
+            <dt>Remove or rewrite an entry of the log</dt>
+            <dd class="log">
+              <strong>Can be shown</strong> by anyone who kept an earlier signed state.
+            </dd>
+          </div>
+          <div>
+            <dt>Backdate a seal, as the owner of the log or with its stolen key</dt>
+            <dd class="bitcoin">
+              <strong>Possible without an anchor.</strong> The false date could not get into an old
+              Bitcoin block: anchor the proofs that matter, and check the anchor with the standalone
+              verifier.
+            </dd>
+          </div>
+          <div>
+            <dt>Learn what was sealed</dt>
+            <dd class="file">
+              <strong>Not from the log.</strong> It only receives a salted hash, not even the name of
+              the file. Keep the proof private: it holds the salt.
+            </dd>
           </div>
         </dl>
-        <p class="caption">
-          Each strip shows the 32 bytes of a digest as shades. One pixel is enough to give
-          two different digests.
-        </p>
       </section>
 
-      <section id="how" class="how" aria-labelledby="how-title">
-        <h2 id="how-title">What happens when a file is sealed</h2>
-        <ol>
-          <li>
-            <h3>The file is reduced to two digests</h3>
-            <p>
-              On your computer, SHA-256 and BLAKE3 each turn the file and a random salt into 32
-              bytes. The file itself is never sent.
-            </p>
-          </li>
-          <li>
-            <h3>They enter a log that only grows</h3>
-            <p>
-              A single hash of the two digests is added to a Merkle tree, the structure behind
-              the public logs of web certificates (Certificate Transparency, RFC 9162).
-            </p>
-          </li>
-          <li>
-            <h3>The log signs its new state</h3>
-            <p>
-              The signature covers every entry so far, and the date. It is post-quantum: SLH-DSA,
-              standardised by NIST as FIPS 205.
-            </p>
-          </li>
-          <li>
-            <h3>Bitcoin can date it too</h3>
-            <p>
-              On request, a hash of that state is committed to a Bitcoin block, usually within hours.
-              From then on, showing that the file existed by that time no longer depends on the owner
-              of the log.
-            </p>
-          </li>
-        </ol>
-        <p>
-          Keep the file, its proof, the public key of the log, and a copy of the verifier with the
-          libraries it needs: together they can be checked offline, even if Seal no longer exists.
-        </p>
-      </section>
-
-      <section id="bitcoin" class="bitcoin" aria-labelledby="bitcoin-title">
-        <div class="inner">
-          <div>
-            <h2 id="bitcoin-title">A date that does not rest on our word</h2>
-            <p>
-              A date written by one company is worth what that company is worth. So Seal can,
-              on request, commit a hash to the Bitcoin blockchain, through the open OpenTimestamps
-              protocol. It shows that the file was sealed before that block, give or take two hours.
-            </p>
-            <p>
-              Each block needs an enormous amount of computation, and carries the hash of the block
-              before it. To slip a seal into an old block, someone would have to redo that work, and
-              all the work done since, faster than the rest of the network. This holds once you have
-              compared the hash of the block with a public source.
-            </p>
-            <p>
-              Only a hash reaches Bitcoin. Seal has no token, and you need no cryptocurrency.
-            </p>
-          </div>
-          <div class="block">
-            <h3>A real one, from our own tests</h3>
-            <dl>
-              <div><dt>Date signed by the log</dt><dd>29 December 2026, 15:15:50 UTC</dd></div>
-              <div><dt>Bitcoin block</dt><dd>982191</dd></div>
-              <div><dt>Block dated</dt><dd>29 December 2026, 16:12:31 UTC</dd></div>
-            </dl>
-            <p class="label">The 80 bytes of the block header</p>
-            <div id="block-strip" class="strip"></div>
-            <p class="label">Its hash, computed just now by your browser</p>
-            <p id="block-hash" class="hash"></p>
-            <p id="block-note" aria-live="polite"></p>
-            <button id="tamper" type="button">Change one bit of the block</button>
-            <p class="small">
-              This page only hashes the block. The standalone verifier checks the path from the sealed
-              file to it. Compare the hash of block 982191 with a Bitcoin explorer. The time of a block
-              is accurate to about two hours.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <section id="quantum" class="quantum" aria-labelledby="quantum-title">
-        <h2 id="quantum-title">Why post-quantum, and why now</h2>
-        <div class="columns">
-          <p>
-            Most digital signatures in use today (RSA, elliptic curves) rest on mathematical
-            problems that a large quantum computer would solve. No such machine is known to exist
-            yet. But a contract or a patent may have to be proven in twenty years, and on the day
-            those signatures fall, whoever has such a machine could forge a proof and give it an
-            old date.
-          </p>
-          <p>
-            Seal signs with SLH-DSA, which NIST standardised from SPHINCS+ after a public evaluation
-            of several years. Its
-            security rests only on hash functions, against which no quantum attack is known that
-            would make a forgery practical. The digests, the log and the Bitcoin date rest on hash
-            functions too.
-          </p>
-          <p>
-            Seal can also add a classic RFC 3161 time-stamp. That one is not post-quantum: the
-            Bitcoin date is the one meant to last.
-          </p>
-        </div>
-      </section>
-
-      <section id="attempts" class="attempts" aria-labelledby="attempts-title">
-        <h2 id="attempts-title">What someone could try</h2>
-        <table>
-          <thead>
-            <tr><th scope="col">The attempt</th><th scope="col">What happens</th></tr>
-          </thead>
-          <tbody>
-            <tr>
-              <th scope="row">Change a sealed file, even by one bit</th>
-              <td>Both digests change, and the file is reported as altered.</td>
-            </tr>
-            <tr>
-              <th scope="row">Edit the date in a proof</th>
-              <td>The date is signed. The signature no longer matches, and the proof is refused.</td>
-            </tr>
-            <tr>
-              <th scope="row">Make a false proof with one's own key</th>
-              <td>
-                It is refused if you check with the public key of the real log. Get that key
-                from someone you trust, never along with the proof.
-              </td>
-            </tr>
-            <tr>
-              <th scope="row">Remove or rewrite an entry of the log</th>
-              <td>
-                Every later state of the log depends on it. Anyone who kept an earlier signed state
-                can show that the log no longer extends it.
-              </td>
-            </tr>
-            <tr>
-              <th scope="row">Backdate a seal, as the owner of the log</th>
-              <td>
-                The owner could sign a false date, but could not get it into an old Bitcoin block.
-                This is why an important proof should be anchored. Check the anchor with the standalone
-                verifier: this page does not.
-              </td>
-            </tr>
-            <tr>
-              <th scope="row">Steal the private key of the log</th>
-              <td>The thief could sign false dates, like the owner. Only an anchor limits this.</td>
-            </tr>
-            <tr>
-              <th scope="row">Learn what was sealed</th>
-              <td>
-                The log only receives a salted hash. Without the proof, which you keep private, it
-                says nothing about the file, not even its name.
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </section>
-
-      <section class="own" aria-labelledby="check-title">
-        <div>
-          <h2 id="check-title">Check your own file</h2>
-          <p>
-            The three files are read here, in your browser, and this page sends them nowhere.
-          </p>
-          <p>
-            To try it, take the <a href="demo/picture.bmp" download>picture</a>, its
-            <a href="demo/picture.bmp.seal.json" download>proof</a> and the
-            <a href="demo/log.pub" download>public key of the log</a>.
-          </p>
-        </div>
-        <form id="own-file">
-          <label for="file">File to check</label>
-          <input id="file" type="file" required />
-          <label for="proof">Its proof, a <code>.seal.json</code> file</label>
-          <input id="proof" type="file" accept=".json,application/json" required />
-          <label for="key">Public key of the log</label>
-          <input id="key" type="file" aria-describedby="key-help" required />
-          <p id="key-help">
-            Get it from someone you trust, not along with the proof: anyone can make a key and
-            sign a false proof with it.
-          </p>
-          <button id="check" type="submit">Check this file</button>
-          <div id="own-verdict" class="verdict" aria-live="polite"></div>
-        </form>
-      </section>
-
-      <section class="limits" aria-labelledby="limits-title">
-        <h2 id="limits-title">What a seal does not prove</h2>
-        <ul>
-          <li>
-            <strong>The truth of the content.</strong> A false statement can be sealed. The seal
-            shows that it is the same as when it was sealed.
-          </li>
-          <li>
-            <strong>Who wrote it.</strong> The seal says that the file existed, not whose it is.
-          </li>
-          <li>
-            <strong>What happened in between.</strong> A file changed and then put back exactly as
-            it was is the same file, so it is valid again. Try it with a pixel.
-          </li>
-          <li>
-            <strong>A qualified date.</strong> Seal is not a qualified electronic time stamp under the
-            European eIDAS regulation.
-          </li>
-        </ul>
-        <h2 id="status">Where the project stands</h2>
-        <ul>
-          <li>
-            <strong>Not independently audited yet.</strong> Do not rely on Seal for legal evidence
-            today.
-          </li>
-          <li>
-            <strong>Two verifiers.</strong> A second verifier shares none of our code with the first,
-            though both use the same cryptographic libraries. Automated tests compare their verdicts.
-            This does not replace an audit.
-          </li>
-        </ul>
-        <h2>What this page checks</h2>
-        <ul>
-          <li>
-            <strong>Checked:</strong> both digests of the file, its place in the log, and the
-            post-quantum signature of the log (SLH-DSA).
-          </li>
-          <li>
-            <strong>Not checked:</strong> the anchors that date a proof independently of its log.
-            When a proof has some, the result says so.
-          </li>
-          <li>
-            <strong>Trust:</strong> you rely on the site that serves this page. When the answer
-            matters, use the standalone verifier of the project, on your own computer.
-          </li>
-        </ul>
-      </section>
+      <div class="pair">
+        <section id="limits" aria-labelledby="limits-title">
+          <h2 id="limits-title">What it does not prove</h2>
+          <ul>
+            <li>That the content is true: a false statement can be sealed.</li>
+            <li>Who wrote it.</li>
+            <li>
+              What happened in between: a file changed, then put back exactly as it was, is valid
+              again.
+            </li>
+            <li>
+              A qualified date: Seal is not a qualified electronic time stamp under the European
+              eIDAS regulation.
+            </li>
+          </ul>
+        </section>
+        <section id="status" aria-labelledby="status-title">
+          <h2 id="status-title">Where it stands</h2>
+          <ul>
+            <li>Not independently audited yet. Do not rely on Seal for legal evidence today.</li>
+            <li>
+              Files are sealed with the command line. Sealing from this page is not possible yet.
+            </li>
+            <li>
+              You rely on the site that serves this page. When the answer matters, use the
+              standalone verifier of the project, on your own computer.
+            </li>
+          </ul>
+          <p><a href="technical.html">Read the technical detail</a></p>
+        </section>
+      </div>
     </main>
-    <footer>
-      <a href="licenses.txt">Licences of this page and of the libraries in it</a>
+    <footer class="wrap">
+      <a href="licenses.txt">Licences of this site and of the libraries in it</a>
     </footer>
     <noscript><p class="noscript">Turn JavaScript on: files are checked in your browser.</p></noscript>
   </body>

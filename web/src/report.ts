@@ -4,12 +4,17 @@
 import { bytesToHex } from "@noble/hashes/utils.js";
 
 import { verify } from "./check.js";
+import type { Digests } from "./digests.js";
 import { FileMismatchError, InvalidProofError } from "./errors.js";
 import type { Proof } from "./proof.js";
 
 export interface Report {
   readonly verdict: "VALID" | "ALTERED" | "NO VERDICT";
   readonly lines: readonly string[];
+  /** Where the entry is, for whoever wants to look it up. */
+  readonly entry?: string;
+  /** The digests of the proof and those of the file, when the proof is accepted. */
+  readonly digests?: { readonly sealed: Digests; readonly current: Digests };
   /** From the proof, not authenticated, and to be shown apart from the lines. */
   readonly filename?: string;
 }
@@ -17,11 +22,18 @@ export interface Report {
 export async function check(file: Blob, proof: Uint8Array, key: Uint8Array): Promise<Report> {
   try {
     const valid = await verify(file, proof, key);
-    return { verdict: "VALID", lines: describe(valid), filename: quoted(valid.subject.filename) };
+    return {
+      verdict: "VALID",
+      lines: describe(valid),
+      entry: locate(valid),
+      digests: { sealed: valid.subject, current: valid.subject },
+      filename: quoted(valid.subject.filename),
+    };
   } catch (error) {
     if (error instanceof FileMismatchError) {
       const line = "This is not the file that was sealed: at least one byte is different.";
-      return { verdict: "ALTERED", lines: [line] };
+      const { sealed, current } = error;
+      return { verdict: "ALTERED", lines: [line], digests: { sealed, current } };
     }
     // The message of any other error is not written by seal: it could quote the proof.
     const reason =
@@ -33,12 +45,9 @@ export async function check(file: Blob, proof: Uint8Array, key: Uint8Array): Pro
 }
 
 function describe(proof: Proof): string[] {
-  const { head, signed } = proof;
-  const log = signed === null ? "" : bytesToHex(signed.logId);
   const lines = [
     "This file matches its proof, byte for byte.",
-    `It is entry ${proof.leafIndex} of the ${head.treeSize} entries signed by the log ${log}.`,
-    `That log dates it ${head.timestamp}. Whoever holds its key could sign any date.`,
+    `Its log dates it ${proof.head.timestamp}. Whoever holds the key of the log could sign any date.`,
   ];
   if (proof.anchors.length > 0) {
     lines.push(
@@ -47,6 +56,11 @@ function describe(proof: Proof): string[] {
     );
   }
   return lines;
+}
+
+function locate({ head, signed, leafIndex }: Proof): string {
+  const log = signed === null ? "" : bytesToHex(signed.logId);
+  return `Entry ${leafIndex} of the ${head.treeSize} entries signed by the log ${log}.`;
 }
 
 /** The file name is chosen by whoever made the proof: characters that draw nothing or reorder

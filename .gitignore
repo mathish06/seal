@@ -26,5 +26,5 @@ keys/
 # JavaScript
 node_modules/
 
-# The proof of the demo picture is public on purpose, its salt included.
-!web/public/demo/picture.bmp.seal.json
+# The proof of the sample contract is public on purpose, its salt included.
+!web/public/demo/contract.txt.seal.json

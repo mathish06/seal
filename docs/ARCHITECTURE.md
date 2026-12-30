@@ -264,7 +264,7 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
    - **Client** (`seal file --server URL --key log.pub`) : la clé publique est obligatoire, et la réponse du serveur est vérifiée en entier (signature, chemin, feuille) avant d'écrire la preuve ; sinon rien n'est écrit, et l'entrée reste dans le journal sans preuve. https seulement, sauf vers cet ordinateur (sans proxy alors), sans redirection, réponse de 64 Kio au plus. La date reste celle que le serveur affirme : la commande l'affiche. Comparer les têtes vues par plusieurs clients (`GET /consistency`) n'a pas encore de commande.
    - **Dépendances** : `fastapi` et `uvicorn` dans l'option `seal[server]` ; `httpx` pour les tests.
 6. **Page web de démo** : hash côté navigateur, GIF de la démo web ajouté au README.
-   Fini quand : la démo « un pixel modifié → ALTÉRÉ » tourne en ligne.
+   Fini quand : la démo « un octet modifié → ALTÉRÉ » tourne en ligne.
 
    Décisions prises pour ce jalon :
    - **Vérification seule** : la page ne scelle pas, car il faudrait un serveur en ligne, que l'absence d'authentification et la clé non chiffrée excluent (jalon 5).
@@ -272,8 +272,10 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
    - **Mêmes refus que les vérificateurs Python** : `JSON.parse` accepte les clés en double, `1.0` pour `1` et `-0` ; la page a donc son propre lecteur strict. Un test compare ses verdicts à ceux du vérificateur Python sur plus de mille preuves abîmées (`tests/vectors/damaged_proofs.json`). Une preuve non signée est toujours refusée.
    - **Ancrages non vérifiés** : leur forme est contrôlée, et la page dit qu'elle ne les vérifie pas, en renvoyant au vérificateur autonome. C'est une exception à la règle qui veut qu'un ancrage ne soit jamais ignoré.
    - **Aucun envoi** : rien dans la page n'envoie les fichiers vérifiés, et ceux de la démo sont inclus dans son script. Une politique de sécurité (CSP) sert de filet : elle bloque les requêtes, images, cadres et formulaires, mais pas tout (navigation, WebRTC, script ou style du même site).
-   - **Image de la démo** : BMP sans compression, où un pixel ne change que ses trois octets. Elle est scellée par un journal créé pour l'occasion, dont la clé privée a été supprimée ; sa preuve est publique, sel compris.
-   - **Contenu** : la page explique le scellement, la date Bitcoin, la signature post-quantique, les attaques possibles et ce qu'un sceau ne prouve pas. Le bloc Bitcoin affiché est celui de la preuve réelle du jalon 4 ; la page recalcule son hash, sans vérifier le chemin qui y mène. L'absence d'audit reste annoncée dès le premier écran.
+   - **Contrat de la démo** : un contrat d'exemple, dont un octet change (48 000 euros deviennent 49 000). Il remplace l'image en pixels, plus parlant pour un cabinet ou une entreprise. Il est scellé par un journal créé pour l'occasion, dont la clé privée a été supprimée ; sa preuve est publique, sel compris.
+   - **Fichiers du visiteur** : jamais mélangés à ceux de l'exemple. Déposés ensemble, ils sont reconnus à leur nom (`.seal.json`, `.pub`) ; deux fichiers pour le même rôle sont refusés plutôt que devinés.
+   - **Présentation** : sombre et sobre, où chaque couleur garde un seul sens (fichier, journal, signature, Bitcoin, anomalie). La police Archivo (licence OFL) est servie avec le site.
+   - **Contenu** : la première page vérifie, puis explique le scellement, les attaques possibles et ce qu'un sceau ne prouve pas ; la seconde détaille la date Bitcoin et la signature post-quantique. Le bloc Bitcoin affiché est celui de la preuve réelle du jalon 4 ; la seconde page recalcule son hash, sans vérifier le chemin qui y mène. L'absence d'audit reste annoncée dès le premier écran.
    - **Confiance** : le visiteur fait confiance au site qui sert la page. Le vérificateur autonome reste la référence.
    - **Hébergement** : à choisir ; le dépôt reste privé.
 
@@ -295,7 +297,7 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
 
 - [ ] Nom du projet (« Seal » provisoire, probablement déjà pris sur PyPI et GitHub : à vérifier).
 - [x] Fréquence de publication des têtes de journal sur le serveur (jalon 5) : à chaque dépôt, comme le journal local.
-- [x] Hash côté navigateur (jalon 6) : SHA-256 et BLAKE3 par `@noble/hashes`, en JavaScript sans WASM ; 13 Ko compressés avec la vérification de signature, 32 Ko avec toute la page et l'image.
+- [x] Hash côté navigateur (jalon 6) : SHA-256 et BLAKE3 par `@noble/hashes`, en JavaScript sans WASM ; 13 Ko compressés avec la vérification de signature, 30 Ko avec toute la page et l'exemple.
 - [x] Gestion de la clé SLH-DSA du journal local (jalon 3) : fichier `0600` non chiffré à côté du journal ; une clé = un journal, pas de rotation dans le format.
 - [ ] Chiffrement de la clé SLH-DSA du serveur : non chiffrée au jalon 5, à revoir avant toute mise en ligne.
 - [ ] Langage du vérificateur autonome : Python seul, ou un second en Go ou Rust.
