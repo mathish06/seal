@@ -273,6 +273,7 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
    - **Ancrages non vérifiés** : leur forme est contrôlée, et la page dit qu'elle ne les vérifie pas, en renvoyant au vérificateur autonome. C'est une exception à la règle qui veut qu'un ancrage ne soit jamais ignoré.
    - **Aucun envoi** : rien dans la page n'envoie les fichiers vérifiés, et ceux de la démo sont inclus dans son script. Une politique de sécurité (CSP) sert de filet : elle bloque les requêtes, images, cadres et formulaires, mais pas tout (navigation, WebRTC, script ou style du même site).
    - **Image de la démo** : BMP sans compression, où un pixel ne change que ses trois octets. Elle est scellée par un journal créé pour l'occasion, dont la clé privée a été supprimée ; sa preuve est publique, sel compris.
+   - **Contenu** : la page explique le scellement, la date Bitcoin, la signature post-quantique, les attaques possibles et ce qu'un sceau ne prouve pas. Le bloc Bitcoin affiché est celui de la preuve réelle du jalon 4 ; la page recalcule son hash, sans vérifier le chemin qui y mène. L'absence d'audit reste annoncée dès le premier écran.
    - **Confiance** : le visiteur fait confiance au site qui sert la page. Le vérificateur autonome reste la référence.
    - **Hébergement** : à choisir ; le dépôt reste privé.
 
@@ -294,7 +295,7 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
 
 - [ ] Nom du projet (« Seal » provisoire, probablement déjà pris sur PyPI et GitHub : à vérifier).
 - [x] Fréquence de publication des têtes de journal sur le serveur (jalon 5) : à chaque dépôt, comme le journal local.
-- [x] Hash côté navigateur (jalon 6) : SHA-256 et BLAKE3 par `@noble/hashes`, en JavaScript sans WASM ; 13 Ko compressés avec la vérification de signature, 31 Ko avec toute la page et l'image.
+- [x] Hash côté navigateur (jalon 6) : SHA-256 et BLAKE3 par `@noble/hashes`, en JavaScript sans WASM ; 13 Ko compressés avec la vérification de signature, 32 Ko avec toute la page et l'image.
 - [x] Gestion de la clé SLH-DSA du journal local (jalon 3) : fichier `0600` non chiffré à côté du journal ; une clé = un journal, pas de rotation dans le format.
 - [ ] Chiffrement de la clé SLH-DSA du serveur : non chiffrée au jalon 5, à revoir avant toute mise en ligne.
 - [ ] Langage du vérificateur autonome : Python seul, ou un second en Go ou Rust.

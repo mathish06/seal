@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { startBlock } from "./block.js";
 import { startDemo } from "./demo.js";
 import { byId, show } from "./dom.js";
+import { lettering } from "./lettering.js";
 import { MAX_PROOF_SIZE, MAX_PUBLIC_KEY_SIZE } from "./proof.js";
 import { check } from "./report.js";
 
@@ -48,5 +50,7 @@ async function run(file: File, proof: File, key: File): ReturnType<typeof check>
   }
 }
 
+byId("brand", HTMLElement).append(lettering("SEAL"));
 startDemo();
+startBlock();
 startOwnFile();

@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { HEADER, blockHash } from "../build/block.js";
 import { Bitmap } from "../build/bitmap.js";
 import { check, quoted } from "../build/report.js";
-import { real, text } from "./vectors.js";
+import { load, real, text } from "./vectors.js";
 
 const demo = (name) => new Uint8Array(readFileSync(new URL(`../public/demo/${name}`, import.meta.url)));
 const checkPicture = (bytes) =>
@@ -29,6 +30,35 @@ test("one inverted pixel changes its three bytes and no other", () => {
   const bitmap = new Bitmap(original.slice());
   bitmap.invert(5, 7);
   assert.equal(bitmap.bytes.filter((byte, index) => byte !== original[index]).length, 3);
+});
+
+/** The block height that the OpenTimestamps proof names: a tag, a length, then a varint. */
+function attestedHeight(anchor) {
+  const encoded = Object.values(anchor).find((value) => /^(004f70656e|AE9wZW5)/.test(value));
+  const bytes = Buffer.from(encoded, encoded.startsWith("00") ? "hex" : "base64");
+  const tag = Buffer.from("0588960d73d71901", "hex");
+  const start = bytes.indexOf(tag) + tag.length;
+  assert.ok(start >= tag.length);
+  const varint = bytes.subarray(start + 1, start + 1 + bytes[start]);
+  return varint.reduce((height, byte, index) => height + (byte & 127) * 128 ** index, 0);
+}
+
+test("the block shown is the one that dates the real proof", () => {
+  const anchored = load("anchored_proof.json");
+  const [bitcoin] = real.document().anchors;
+  assert.equal(Buffer.from(HEADER).toString("hex"), bitcoin.block_header);
+  assert.equal(blockHash(HEADER), anchored.block_hash);
+  const page = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const shown = (label, value) =>
+    assert.ok(page.includes(`<dt>${label}</dt><dd>${value}</dd>`), `${label}: ${value}`);
+  const day = { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" };
+  const time = (iso) =>
+    `${new Date(iso).toLocaleDateString("en-GB", day)}, ${iso.slice(11, 19)} UTC`;
+  shown("Date signed by the log", time(real.document().log.tree_head.timestamp));
+  shown("Block dated", time(anchored.bitcoin_time));
+  const height = attestedHeight(bitcoin);
+  shown("Bitcoin block", height);
+  assert.ok(page.includes(`hash of block ${height} with`));
 });
 
 test("a valid report says what it does not cover", async () => {
