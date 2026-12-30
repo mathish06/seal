@@ -341,7 +341,9 @@ def test_a_coherent_rewrite_is_caught_by_the_signatures(
     digests = hash_chunks(SALT, [b"never sealed"])
     forged_leaf = leaf_hash(digests.leaf_data())
     with Log.open(private_log, create=False, keys=KeyFile(private_log)) as log:
-        leaf_c = log.consistency_proof(2, 3)[-1]  # the third leaf, a full subtree of one
+        path = log.consistency_proof(2, 3)
+    assert path is not None
+    leaf_c = path[-1]  # the third leaf, a full subtree of one
     leaves = [leaf_a, forged_leaf, leaf_c]
     head = replace(stored.log.tree_head, root_hash=merkle_root(leaves[:2]))
     entry = LogEntry(1, forged_leaf, (leaf_a,), head, stored.log.log_id)

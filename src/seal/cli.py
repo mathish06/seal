@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Command line interface: seal file here, seal verify in seal.verify_command, seal upgrade
-in seal.anchor_commands and seal log in seal.log_commands. The core is pure, so all file
-access happens in them.
+in seal.anchor_commands, seal log in seal.log_commands and seal serve in seal.serve_command.
+The core is pure, so all file access happens in them.
 
 Exit codes: 0 for success, 1 for a negative verdict (the file was altered, the log was
 rewritten), 2 for anything that prevents a verdict (unreadable file, invalid proof,
@@ -30,6 +30,7 @@ from seal.log.errors import InconsistentLogError, LogError
 from seal.log.guard import SIDE_FILE_SUFFIXES
 from seal.log_commands import LogPath, default_log_path, log_app, open_log
 from seal.proof_files import write_new_file
+from seal.serve_command import serve
 from seal.signers.errors import SignerError
 from seal.signers.key_file import KEY_SUFFIX
 from seal.verify_command import verify_file
@@ -78,6 +79,7 @@ def seal_file(
 
 app.command("verify")(verify_file)
 app.command("upgrade")(upgrade_proof)
+app.command("serve")(serve)
 
 
 def _append(log_path: Path | None, leaf: bytes) -> LogEntry:

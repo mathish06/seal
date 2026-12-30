@@ -156,6 +156,7 @@ seal/
 │   ├── signers/       # interface Signer + SLH-DSA (liboqs), Ed25519 pour les tests
 │   ├── anchors/       # interface Anchor + OpenTimestamps + RFC 3161
 │   ├── api/           # FastAPI : /seal, /proof/{id}, /tree-head, /consistency
+│   ├── serve_command.py # seal serve
 │   ├── console.py     # sorties terminal partagées (échappement, codes de sortie)
 │   ├── files.py       # fichier à sceller ou vérifier : lecture par blocs, nom de la preuve ; clé publique d'un journal
 │   ├── log_commands.py # seal log head | seal log check | seal log key
@@ -255,6 +256,9 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
    - **Une tête signée à chaque dépôt**, comme le journal local : la preuve est complète tout de suite. Une signature prend environ un tiers de seconde, soit moins de 3 dépôts par seconde ; le regroupement par lot reste possible plus tard.
    - **Le serveur n'ancre pas** : le client le fait avec `seal upgrade`, ce qui remplace l'étape 4 d'origine du flux de scellement (§3).
    - **Clé privée du serveur** : fichier `0600` non chiffré, comme le journal local. Qui le lit peut signer pour le journal : à revoir avant toute mise en ligne.
+   - **API** (`seal serve --log FICHIER`, option `seal[server]`) : `POST /seal` avec `{"leaf_hash": "<hex>"}` et rien d'autre, réponse `201` `{"id", "log"}`, où `log` est l'objet `log` d'une preuve ; `GET /proof/{id}` rend la même chose, avec la tête publiée à cet ajout ; `GET /tree-head` rend `{"log_id", "tree_head"}` ; `GET /consistency?old_size=m&new_size=n` rend `{"old_size", "new_size", "consistency_path"}`. Chaque requête audite la structure du journal et la signature de sa dernière tête, et `GET /proof/{id}` aussi celle de la tête rendue : un journal qui se contredit n'est servi à personne. Une autre signature abîmée n'est vue que par `seal log check`, ou par `seal verify --log` pour la tête que nomme la preuve. L'audit est linéaire en la taille du journal : 0,3 s à 20 000 entrées, 1,4 s à 100 000.
+   - **Entrées et erreurs** : corps de 1 Kio au plus, compté à la réception, en `application/json` seulement (une page d'un autre site ne peut alors pas poster sans pré-requête CORS, jamais accordée), sans clé en double. Les erreurs sont génériques et ne répètent rien de la requête. Pas de page de documentation ni de schéma OpenAPI, et la télémétrie intégrée à FastAPI est désactivée.
+   - **Exposition** : écoute sur `127.0.0.1` par défaut, sans authentification ni TLS. Seules les requêtes dont l'en-tête `Host` nomme cet ordinateur sont alors acceptées : un site qui ferait pointer son nom vers `127.0.0.1` (DNS rebinding) contournerait sinon la règle CORS. Sur une autre adresse, tout nom est accepté et un avertissement est affiché. Un journal disparu en cours de route n'est jamais recréé ; `--log` est obligatoire, pour ne jamais ajouter les dépôts d'autrui à son propre journal.
    - **Client** : `seal file --server URL --key log.pub`, qui vérifie la réponse du serveur avant d'écrire la preuve.
    - **Dépendances** : `fastapi` et `uvicorn` dans l'option `seal[server]` ; `httpx` pour les tests.
 6. **Page web de démo** : hash côté navigateur, GIF de la démo web ajouté au README.

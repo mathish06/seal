@@ -31,8 +31,9 @@ _HEX = re.compile(r"[0-9a-f]*")
 class LogStore:
     """One open SQLite log file."""
 
-    def __init__(self, path: Path, *, create: bool) -> None:
-        """Open a log. Without `create`, no file is created and nothing is ever written.
+    def __init__(self, path: Path, *, create: bool, write: bool = False) -> None:
+        """Open a log: to read it, to `write` to one that exists, or to `create` it if needed
+        and write to it.
 
         Reading uses a connection made query-only: no SQL can change the log, but SQLite
         can still roll back the journal of an append interrupted by a crash.
@@ -50,12 +51,12 @@ class LogStore:
             # Before the first statement, which replays the journal and loads the schema.
             harden(self._db)
             limit_schema(self._db)
-            self._prepare(create=create)
+            self._prepare(create=create, write=create or write)
         except Exception:
             self._db.close()
             raise
 
-    def _prepare(self, *, create: bool) -> None:
+    def _prepare(self, *, create: bool, write: bool) -> None:
         try:
             objects = self._objects()  # loads the schema, within the budget of limit_schema
             limit_work(self._db, self._path)
@@ -71,7 +72,7 @@ class LogStore:
             raise LogError("this file is not a seal log") from None
         # FULL: a transaction reported as committed survives a power cut.
         self._db.execute("PRAGMA synchronous = FULL")
-        if not create:
+        if not write:
             self._db.execute("PRAGMA query_only = ON")
 
     def _create_schema(self) -> None:

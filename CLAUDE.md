@@ -48,6 +48,7 @@ src/seal/
   signers/   # interface Signer (Protocol) + SLH-DSA ; Ed25519 seulement pour les tests
   anchors/   # interface Anchor (Protocol) + OpenTimestamps + RFC 3161
   api/       # FastAPI : POST /seal, GET /proof/{id}, GET /tree-head, GET /consistency
+  serve_command.py  # Typer : seal serve (FastAPI et uvicorn : option seal[server])
   cli.py     # Typer : seal file ; verify_command.py : seal verify ; anchor_commands.py :
              # seal upgrade ; log_commands.py : seal log head | check | key ;
              # files.py : lecture des fichiers ; proof_files.py : écriture des preuves

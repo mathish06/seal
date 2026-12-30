@@ -8,12 +8,14 @@ from pathlib import Path
 import pytest
 
 import seal.anchors
+import seal.api
 import seal.core
 import seal.signers
 
 CORE_FILES = sorted(Path(seal.core.__file__).parent.glob("**/*.py"))
 SIGNER_FILES = sorted(Path(seal.signers.__file__).parent.glob("**/*.py"))
 ANCHOR_FILES = sorted(Path(seal.anchors.__file__).parent.glob("**/*.py"))
+API_FILES = sorted(Path(seal.api.__file__).parent.glob("**/*.py"))
 ALLOWED_IMPORTS = {
     "base64",
     "blake3",
@@ -66,3 +68,11 @@ def test_anchors_depend_on_the_core_only(path: Path) -> None:
     for module in imported_modules(ast.parse(path.read_text(encoding="utf-8"))):
         if module.split(".")[0] == "seal":
             assert module.startswith(("seal.core.", "seal.anchors.")), module
+
+
+@pytest.mark.parametrize("path", API_FILES, ids=lambda path: path.name)
+def test_the_api_receives_its_signer(path: Path) -> None:
+    """core and log only: signers are injected, and the server never touches anchors."""
+    for module in imported_modules(ast.parse(path.read_text(encoding="utf-8"))):
+        if module.split(".")[0] == "seal":
+            assert module.startswith(("seal.core.", "seal.log.", "seal.api.")), module
