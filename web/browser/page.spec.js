@@ -94,6 +94,14 @@ test("a control keeps the keyboard focus", async ({ page }) => {
   await expect(altered).toBeFocused();
 });
 
+test("both pages link to the source code, as the AGPL asks", async ({ page }) => {
+  for (const path of ["/index.html", "/technical.html"]) {
+    await page.goto(path);
+    const link = page.getByRole("link", { name: "Source code" });
+    await expect(link).toHaveAttribute("href", "https://github.com/mathish06/seal");
+  }
+});
+
 test("the licences of the libraries are on the site", async ({ page }) => {
   await page.getByRole("link", { name: "Licences" }).click();
   await expect(page.locator("body")).toContainText("Permission is hereby granted");

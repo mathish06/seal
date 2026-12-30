@@ -277,15 +277,15 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
    - **Présentation** : sombre et sobre, où chaque couleur garde un seul sens (fichier, journal, signature, Bitcoin, anomalie). La police Archivo (licence OFL) est servie avec le site.
    - **Contenu** : la première page vérifie, puis explique le scellement, les attaques possibles et ce qu'un sceau ne prouve pas ; la seconde détaille la date Bitcoin et la signature post-quantique. Le bloc Bitcoin affiché est celui de la preuve réelle du jalon 4 ; la seconde page recalcule son hash, sans vérifier le chemin qui y mène. L'absence d'audit reste annoncée dès le premier écran.
    - **Confiance** : le visiteur fait confiance au site qui sert la page. Le vérificateur autonome reste la référence.
-   - **Hébergement** : à choisir ; le dépôt reste privé.
+   - **Hébergement** : GitHub Pages, gratuit pour un dépôt public, publié par la CI depuis `main` quand tous les contrôles passent. Limite : pas d'en-têtes HTTP au choix, donc rien n'empêche un autre site d'afficher la page dans un cadre. La licence AGPL est respectée par un lien vers le dépôt.
 
-   **Étape « Publication »** (après le jalon 6 ; le dépôt reste privé jusque-là, pour ne le montrer qu'une fois la date prouvée par les ancrages et la démo en ligne), dans cet ordre :
+   **Étape « Publication »** (après le jalon 6 ; le dépôt reste privé jusque-là, pour ne le montrer qu'une fois la date prouvée par les ancrages et la démo prête), dans cet ordre :
    - `README.md` : pitch, GIF, schéma, threat model, usage, statut, avertissement « non audité » ;
    - `SECURITY.md` ;
-   - texte du CLA, au nom de Mathis Haba, et `CONTRIBUTING.md` qui y renvoie ;
+   - `CONTRIBUTING.md` : pas de contribution de code externe pour l'instant, signalements bienvenus. Un CLA ne sera écrit que si cela change ;
    - scan `gitleaks` de tout l'historique git ;
    - description et topics GitHub ;
-   - passage du dépôt en public, puis protection de `main` (checks `quality` et `security` obligatoires).
+   - passage du dépôt en public, puis protection de `main` (checks `quality`, `web` et `security` obligatoires), signalement privé des failles, puis GitHub Pages.
 
    Décisions prises : l'historique git est publié tel quel, adresses e-mail des commits comprises ; le projet est publié sous le nom « Seal », toujours provisoire.
 
