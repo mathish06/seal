@@ -279,7 +279,7 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
    - **Confiance** : le visiteur fait confiance au site qui sert la page. Le vérificateur autonome reste la référence.
    - **Hébergement** : GitHub Pages, gratuit pour un dépôt public, publié par la CI depuis `main` quand tous les contrôles passent. Limite : pas d'en-têtes HTTP au choix, donc rien n'empêche un autre site d'afficher la page dans un cadre. La licence AGPL est respectée par un lien vers le dépôt.
 
-   **Étape « Publication »** (dernière étape du jalon 6, car GitHub Pages demande un dépôt public ; le dépôt reste privé jusque-là, pour ne le montrer qu'une fois la date prouvée par les ancrages et la démo prête), dans cet ordre :
+   **Étape « Publication »** (dernière étape du jalon 6, car GitHub Pages demande un dépôt public ; le dépôt est resté privé jusque-là, pour ne le montrer qu'une fois la date prouvée par les ancrages et la démo prête), dans cet ordre :
    - `README.md` : pitch, GIF, schéma, threat model, usage, statut, avertissement « non audité » ;
    - `SECURITY.md` ;
    - `CONTRIBUTING.md` : pas de contribution de code externe pour l'instant, signalements bienvenus. Un CLA ne sera écrit que si cela change ;
