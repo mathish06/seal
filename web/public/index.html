@@ -1,0 +1,114 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- A safety net: the page sends nothing, and this blocks the usual ways to do it. It does
+         not stop everything a script could try, such as leaving the page or WebRTC. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Seal: change one pixel, and the seal breaks</title>
+    <meta
+      name="description"
+      content="Check in your browser that a file is the one that was sealed, byte for byte."
+    />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="page.js"></script>
+  </head>
+  <body>
+    <header>
+      <p class="brand">Seal</p>
+      <p class="status">Demo of a project that has not been independently audited</p>
+    </header>
+
+    <main>
+      <section class="demo" aria-labelledby="demo-title">
+        <div class="frame">
+          <canvas
+            id="picture"
+            tabindex="0"
+            role="application"
+            aria-describedby="cursor"
+            aria-label="A seal lying on an ice floe, in large pixels. Move with the arrow keys, change a pixel with Enter."
+          ></canvas>
+          <p id="cursor" class="visually-hidden" aria-live="polite"></p>
+        </div>
+        <div class="side">
+          <h1 id="demo-title">This picture is sealed. Change one pixel.</h1>
+          <div id="demo-verdict" class="verdict" aria-live="polite"></div>
+          <button id="restore" type="button" disabled>Restore the picture</button>
+        </div>
+        <dl class="digests">
+          <div>
+            <dt>SHA-256: <span id="sha256-note"></span></dt>
+            <dd><span>sealed</span><span id="sha256-sealed" class="strip"></span></dd>
+            <dd><span>now</span><span id="sha256-current" class="strip"></span></dd>
+          </div>
+          <div>
+            <dt>BLAKE3: <span id="blake3-note"></span></dt>
+            <dd><span>sealed</span><span id="blake3-sealed" class="strip"></span></dd>
+            <dd><span>now</span><span id="blake3-current" class="strip"></span></dd>
+          </div>
+        </dl>
+        <p class="caption">
+          Each strip shows the 32 bytes of a digest as shades. One pixel is enough to give
+          two different digests.
+        </p>
+      </section>
+
+      <section class="own" aria-labelledby="own-title">
+        <div>
+          <h2 id="own-title">Check your own file</h2>
+          <p>
+            The three files are read here, in your browser, and this page sends them nowhere.
+          </p>
+          <p>
+            To try it, take the <a href="demo/picture.bmp" download>picture</a>, its
+            <a href="demo/picture.bmp.seal.json" download>proof</a> and the
+            <a href="demo/log.pub" download>public key of the log</a>.
+          </p>
+        </div>
+        <form id="own-file">
+          <label for="file">File to check</label>
+          <input id="file" type="file" required />
+          <label for="proof">Its proof, a <code>.seal.json</code> file</label>
+          <input id="proof" type="file" accept=".json,application/json" required />
+          <label for="key">Public key of the log</label>
+          <input id="key" type="file" aria-describedby="key-help" required />
+          <p id="key-help">
+            Get it from someone you trust, not along with the proof: anyone can make a key and
+            sign a false proof with it.
+          </p>
+          <button id="check" type="submit">Check this file</button>
+          <div id="own-verdict" class="verdict" aria-live="polite"></div>
+        </form>
+      </section>
+
+      <section class="limits" aria-labelledby="limits-title">
+        <h2 id="limits-title">What this page can tell you</h2>
+        <ul>
+          <li>
+            <strong>Checked:</strong> both digests of the file, its place in the log, and the
+            post-quantum signature of the log (SLH-DSA).
+          </li>
+          <li>
+            <strong>Not checked:</strong> the anchors that date a proof independently of its log.
+            When a proof has some, the result says so.
+          </li>
+          <li>
+            <strong>Trust:</strong> you rely on the site that serves this page. When the answer
+            matters, use the standalone verifier of the project, on your own computer.
+          </li>
+        </ul>
+      </section>
+    </main>
+    <footer>
+      <a href="licenses.txt">Licences of this page and of the libraries in it</a>
+    </footer>
+    <noscript><p class="noscript">Turn JavaScript on: files are checked in your browser.</p></noscript>
+  </body>
+</html>

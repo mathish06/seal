@@ -394,7 +394,7 @@ Indicative figures, measured on one development machine; they vary with hardware
 | 3. Signatures | SLH-DSA signed tree heads, offline verification with a public key | ✅ Done |
 | 4. Anchoring | OpenTimestamps (Bitcoin) and RFC 3161 time-stamping, `seal upgrade` | ✅ Done |
 | 5. Service | HTTP log server, `seal file --server`, and a standalone verifier (Apache-2.0) | ✅ Done |
-| 6. Web | Browser demo with client-side hashing and verification | Planned |
+| 6. Web | [Browser demo](web/README.md) with client-side hashing and verification | In progress: the page is ready, not yet online |
 
 The target design is documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (in French).
 
@@ -408,10 +408,11 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy --strict src verifier
 uv run bandit -r src verifier
 scripts/check-verifier.sh            # the standalone verifier, without the seal package
+(cd web && npm ci && npm test && npm run test:browser)   # the demo page, needs Node.js and Chrome
 git config core.hooksPath .githooks  # pre-push hook: ruff, mypy, pytest, web tests
 ```
 
-CI runs the same checks, plus `semgrep --config p/python`. Most tests sign with Ed25519 (`cryptography`, a development-only dependency), which is thousands of times faster than SLH-DSA, because they test what is signed rather than how. SLH-DSA itself is tested on its own, end to end through the command line, and against frozen vectors. Seal never accepts Ed25519 outside the tests.
+CI runs the same checks, plus `semgrep`. Most tests sign with Ed25519 (`cryptography`, a development-only dependency), which is thousands of times faster than SLH-DSA, because they test what is signed rather than how. SLH-DSA itself is tested on its own, end to end through the command line, and against frozen vectors. Seal never accepts Ed25519 outside the tests.
 
 ## License
 

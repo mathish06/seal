@@ -7,13 +7,17 @@
   "type": "module",
   "scripts": {
     "build": "tsc",
-    "test": "tsc && node --test tests/*.test.js"
+    "page": "tsc && node build.js",
+    "test": "tsc && node --test tests/*.test.js",
+    "test:browser": "npm run page && playwright test"
   },
   "dependencies": {
     "@noble/hashes": "2.4.0",
     "@noble/post-quantum": "0.7.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.61.1",
+    "esbuild": "0.28.2",
     "typescript": "5.9.3"
   }
 }
