@@ -51,12 +51,12 @@ def refused(verifier: Verifier, raw: bytes, key: bytes | None, reason: str) -> N
     assert reason in verdict.err
 
 
-def test_an_anchored_proof_is_refused(
+def test_an_anchor_that_does_not_hold_refuses_the_proof(
     verifier: Verifier, signed: dict[str, Any], key: bytes
 ) -> None:
     forged = signed | {"anchors": [{"type": "rfc3161", "tsa": "freetsa.org", "token": "AAAA"}]}
 
-    refused(verifier, json.dumps(forged).encode(), key, "anchors")
+    refused(verifier, json.dumps(forged).encode(), key, "rfc3161 token is not valid")
 
 
 @pytest.mark.parametrize(
@@ -222,8 +222,8 @@ def test_only_the_file_liboqs_python_would_load_counts(
     monkeypatch: pytest.MonkeyPatch, system: str, suffix: str
 ) -> None:
     """Were another file enough, oqs would be imported, find nothing and build liboqs."""
-    monkeypatch.setattr(sealverify.signature.platform, "system", lambda: system)
-    monkeypatch.setattr(sealverify.signature.ctypes.util, "find_library", lambda _: None)
+    monkeypatch.setattr("platform.system", lambda: system)
+    monkeypatch.setattr("ctypes.util.find_library", lambda _: None)
 
     assert {Path(path).suffix for path in sealverify.signature._candidates()} == {suffix}
 
@@ -231,7 +231,7 @@ def test_only_the_file_liboqs_python_would_load_counts(
 @pytest.mark.usefixtures("fresh_liboqs", "no_oqs_import")
 def test_windows_is_refused_before_any_import(monkeypatch: pytest.MonkeyPatch) -> None:
     """liboqs-python looks for other files there: a pre-check of ours would mislead."""
-    monkeypatch.setattr(sealverify.signature.platform, "system", lambda: "Windows")
+    monkeypatch.setattr("platform.system", lambda: "Windows")
 
     with pytest.raises(SetupError, match="Windows"):
         sealverify.signature._oqs()
@@ -243,8 +243,8 @@ def test_on_macos_a_library_of_the_current_folder_is_refused(
 ) -> None:
     """There, find_library looks for the bare file name in the current folder first."""
     monkeypatch.delenv("OQS_INSTALL_PATH", raising=False)
-    monkeypatch.setattr(sealverify.signature.platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(sealverify.signature.ctypes.util, "find_library", lambda _: "liboqs.dylib")
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
+    monkeypatch.setattr("ctypes.util.find_library", lambda _: "liboqs.dylib")
 
     with pytest.raises(SetupError, match="current folder"):
         sealverify.signature._oqs()

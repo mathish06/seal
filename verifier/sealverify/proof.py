@@ -2,10 +2,12 @@
 """Read a version 1 proof and the public key of a log (docs/ARCHITECTURE.md §5)."""
 
 import hmac
+import re
 from dataclasses import dataclass, field
 
 from sealverify.documents import (
     any_integer,
+    base64_bytes,
     hex_bytes,
     integer,
     obj,
@@ -20,6 +22,12 @@ MAX_PROOF_SIZE = 256 * 1024
 MAX_PUBLIC_KEY_SIZE = 4 * 1024
 MAX_PATH_LENGTH = 64
 MAX_FILENAME_LENGTH = 255
+MAX_ANCHOR_SIZE = 16 * 1024
+BLOCK_HEADER_SIZE = 80
+# opentimestamps then rfc3161, one of each at most.
+_ANCHOR_TYPES = 2
+# A host name, used to name an authority and never as an address.
+_TSA_NAME = re.compile(r"[a-z0-9.-]{1,253}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +48,22 @@ class TreeHead:
 
 
 @dataclass(frozen=True, slots=True)
+class OtsAnchor:
+    """An OpenTimestamps file, with the header of its Bitcoin block once confirmed."""
+
+    ots: bytes = field(repr=False)
+    block_header: bytes | None
+
+
+@dataclass(frozen=True, slots=True)
+class TsaAnchor:
+    """An RFC 3161 token, and the name of the authority that signed it."""
+
+    tsa: str
+    token: bytes = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class Proof:
     """log_id names the key that signed the head: it is None exactly when unsigned."""
 
@@ -49,14 +73,13 @@ class Proof:
     inclusion_path: tuple[bytes, ...]
     head: TreeHead
     log_id: bytes | None
+    anchors: tuple[OtsAnchor | TsaAnchor, ...]
 
 
 def parse_proof(raw: bytes) -> Proof:
     document = parse_json(raw, MAX_PROOF_SIZE)
     _check_version(document, "seal-proof")
     fields = obj(document, "proof", {"format", "version", "subject", "log"}, frozenset({"anchors"}))
-    if "anchors" in fields:
-        raise InvalidProofError("this proof has anchors, which this verifier cannot check yet")
     subject = _subject(fields["subject"])
     required = {"leaf_index", "leaf_hash", "inclusion_path", "tree_head"}
     log = obj(fields["log"], "log", required, frozenset({"log_id"}))
@@ -71,7 +94,44 @@ def parse_proof(raw: bytes) -> Proof:
         inclusion_path=_path(log["inclusion_path"]),
         head=head,
         log_id=identity,
+        anchors=_anchors(fields["anchors"]) if "anchors" in fields else (),
     )
+
+
+def _anchors(value: object) -> tuple[OtsAnchor | TsaAnchor, ...]:
+    # No anchors is written by leaving the field out: an empty array is a second spelling.
+    if not isinstance(value, list) or not 1 <= len(value) <= _ANCHOR_TYPES:
+        raise InvalidProofError("anchors must be an array of one or two anchors")
+    anchors = tuple(_anchor(element) for element in value)
+    ranks = [isinstance(anchor, TsaAnchor) for anchor in anchors]
+    if ranks != sorted(set(ranks)):
+        raise InvalidProofError("anchors must be in order, one of each type at most")
+    return anchors
+
+
+def _anchor(value: object) -> OtsAnchor | TsaAnchor:
+    kind = value.get("type") if isinstance(value, dict) else None
+    if kind == "rfc3161":
+        anchor = obj(value, "anchor", {"type", "tsa", "token"})
+        tsa = string(anchor["tsa"], "tsa")
+        if not _TSA_NAME.fullmatch(tsa):
+            raise InvalidProofError("tsa must be a lowercase host name")
+        return TsaAnchor(tsa, base64_bytes(anchor["token"], "token", MAX_ANCHOR_SIZE))
+    if kind == "opentimestamps":
+        return _ots_anchor(value)
+    raise InvalidProofError("unknown anchor type")
+
+
+def _ots_anchor(value: object) -> OtsAnchor:
+    status = value.get("status") if isinstance(value, dict) else None
+    if status not in ("pending", "confirmed"):
+        raise InvalidProofError("unknown anchor status")
+    header = {"block_header"} if status == "confirmed" else set()
+    anchor = obj(value, "anchor", {"type", "status", "ots"} | header)
+    ots = base64_bytes(anchor["ots"], "ots", MAX_ANCHOR_SIZE)
+    if status == "pending":
+        return OtsAnchor(ots, None)
+    return OtsAnchor(ots, hex_bytes(anchor["block_header"], "block_header", BLOCK_HEADER_SIZE))
 
 
 def _check_version(document: object, expected_format: str) -> None:

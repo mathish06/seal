@@ -154,7 +154,7 @@ def test_missing_liboqs_is_reported_and_never_built(
 ) -> None:
     """Without the check, importing oqs would clone and build liboqs from the network."""
     monkeypatch.setenv("OQS_INSTALL_PATH", str(tmp_path))
-    monkeypatch.setattr(slh_dsa.ctypes.util, "find_library", lambda _: None)
+    monkeypatch.setattr("ctypes.util.find_library", lambda _: None)
 
     with pytest.raises(SignerError, match=r"install-liboqs\.sh"):
         slh_dsa._oqs.__wrapped__()  # the uncached check
@@ -178,8 +178,8 @@ def test_on_macos_a_library_of_the_current_folder_is_refused(
 ) -> None:
     """There, find_library looks for the bare file name in the current folder first."""
     monkeypatch.delenv("OQS_INSTALL_PATH", raising=False)
-    monkeypatch.setattr(slh_dsa.platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(slh_dsa.ctypes.util, "find_library", lambda _: "liboqs.dylib")
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
+    monkeypatch.setattr("ctypes.util.find_library", lambda _: "liboqs.dylib")
 
     with pytest.raises(SignerError, match="current folder"):
         slh_dsa._oqs.__wrapped__()

@@ -47,15 +47,23 @@ script, take a file for altered only if the exit code is 1 **and** the error sta
 ## What it checks
 
 The format of the proof, both digests of the salted file, the path from its leaf to the
-root of the tree head, and the signature of that head.
+root of the tree head, the signature of that head, and every anchor the proof carries:
 
-An unsigned proof is refused unless you add `--allow-unsigned`: it proves neither a date
-nor an origin.
+- **RFC 3161**: the token is signed by a known authority (FreeTSA only, root certificate
+  pinned in `sealverify/freetsa.py`) over `SHA-256(root_hash)`.
+- **OpenTimestamps**: the `.ots` path leads from `SHA-256(root_hash)` to the Merkle root of
+  the Bitcoin block header in the proof, whose proof of work meets a minimum difficulty.
+  The block hash is printed: compare it with a source of your own.
+
+One anchor that does not hold refuses the whole proof. A pending anchor is accepted and
+reported as dating nothing. An unsigned proof is refused unless you add `--allow-unsigned`:
+nothing vouches for its origin.
 
 ## Limits
 
-- **Anchored proofs are refused for now**: the RFC 3161 and OpenTimestamps checks are not
-  written yet. A field that cannot be checked is never ignored.
+- Anchors are not signed by the log: one can be removed from a proof unnoticed. Parts of a
+  TSA token and the block height in a `.ots` file can change without changing the verdict.
+- A block header shows expensive work, not that its block is in the real Bitcoin chain.
 - The file name in a proof is not authenticated.
 - Linux and macOS only, and macOS is not tried on a Mac: signed proofs are refused on Windows.
 - Not independently audited. It was written by the same hands as `seal`: it catches

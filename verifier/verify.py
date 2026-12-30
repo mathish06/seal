@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # /// script
-# requires-python = ">=3.12"
+# requires-python = ">=3.12,<3.13"
 # dependencies = [
 #     "blake3==1.0.12",
+#     "cryptography==51.0.1",
 #     "liboqs-python==0.17.0",
+#     "opentimestamps==0.5.0",
+#     "rfc3161-client==1.0.9",
 #     "rfc8785==0.1.4",
 # ]
 # ///

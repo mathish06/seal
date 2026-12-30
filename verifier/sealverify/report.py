@@ -1,36 +1,73 @@
 # SPDX-License-Identifier: Apache-2.0
 """Say what a VALID verdict rests on, and what it does not cover."""
 
+import datetime
 import re
 import unicodedata
 
+from sealverify.anchors import AnchorDate
 from sealverify.proof import Proof
 
 # Printable as Python sees it, yet blank on screen: braille blank and Hangul fillers.
 _BLANKS = "\u115f\u1160\u2800\u3164\uffa0"
 
 
-def lines(proof: Proof) -> list[str]:
-    name = f'filename "{_quoted(proof.subject.filename)}"'
-    head = proof.head
+def lines(proof: Proof, dates: tuple[AnchorDate, ...]) -> list[str]:
     said = ["VALID: the file matches this proof, byte for byte."]
-    if proof.log_id is None:
+    dated = any(date.time is not None for date in dates)
+    said += _signed(proof, dated) if proof.log_id is not None else _unsigned(proof, dated)
+    said += [_anchor(date) for date in dates]
+    if dates:
         said.append(
-            "This proof is not signed: it guarantees neither the origin nor the date of the "
-            "file, anyone could have created it at any time."
+            "Anchors are not signed by the log: one can be removed from a proof unnoticed, "
+            "and some of their bytes can change without changing what is said above."
         )
-        said.append(f"Not authenticated: {name}, timestamp {head.timestamp}")
-        return said
-    said.append(
-        f"Entry {proof.leaf_index} of the {head.tree_size} entries signed by the log "
-        f"{proof.log_id.hex()} on {head.timestamp}."
-    )
-    said.append(
-        "The date above is the one the key of the log signed: whoever holds that key could "
-        "sign any date, and no anchor dates this tree head."
-    )
-    said.append(f"Not authenticated: {name}")
     return said
+
+
+def _signed(proof: Proof, dated: bool) -> list[str]:
+    head = proof.head
+    identity = proof.log_id.hex() if proof.log_id is not None else ""
+    basis = (
+        "The anchors below date this tree head without trusting that key."
+        if dated
+        else "Whoever holds that key could sign any date, and no anchor dates this tree head."
+    )
+    return [
+        f"Entry {proof.leaf_index} of the {head.tree_size} entries signed by the log "
+        f"{identity} on {head.timestamp}.",
+        f"The date above is the one the key of the log signed. {basis}",
+        f"Not authenticated: {_name(proof)}",
+    ]
+
+
+def _unsigned(proof: Proof, dated: bool) -> list[str]:
+    limits = (
+        "This proof is not signed: nothing vouches for its origin, and its date rests on "
+        "its anchors alone."
+        if dated
+        else "This proof is not signed: it guarantees neither the origin nor the date of the "
+        "file, anyone could have created it at any time."
+    )
+    return [limits, f"Not authenticated: {_name(proof)}, timestamp {proof.head.timestamp}"]
+
+
+def _anchor(date: AnchorDate) -> str:
+    if date.time is None:
+        return (
+            "Pending: the OpenTimestamps anchor dates nothing yet. Run seal upgrade in a few hours."
+        )
+    when = date.time.astimezone(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if date.block_hash is None:
+        return f"Time-stamped by {date.authority}: this tree head existed by {when}."
+    return (
+        f"Anchored in Bitcoin: this tree head existed by {when}, give or take two hours, "
+        f"in block {date.block_hash.hex()}. Compare this block hash with a source of your own."
+    )
+
+
+def _name(proof: Proof) -> str:
+    return f'filename "{_quoted(proof.subject.filename)}"'
 
 
 def _quoted(name: str) -> str:

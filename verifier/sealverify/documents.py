@@ -5,6 +5,7 @@ A proof comes from whoever wants it to be believed. Anything two parsers could r
 differently is refused: duplicate keys, unknown fields, and values with two spellings.
 """
 
+import base64
 import datetime
 import json
 import re
@@ -101,6 +102,25 @@ def hex_bytes(value: object, name: str, size: int = 32) -> bytes:
     if len(text) != 2 * size or not _HEX.fullmatch(text):
         raise InvalidProofError(f"{name} must be {2 * size} lowercase hexadecimal digits")
     return bytes.fromhex(text)
+
+
+def base64_bytes(value: object, name: str, limit: int) -> bytes:
+    """Standard base64 of 1 to `limit` bytes, in the one spelling that encoding gives:
+    stray bits or missing padding would let a proof change and decode the same."""
+    text = string(value, name)
+    # Checked before decoding: a huge value must not cost a decode. b64decode would also
+    # keep a non-ASCII text in the error it raises.
+    if len(text) > 4 * ((limit + 2) // 3) or not text.isascii():
+        raise InvalidProofError(f"{name} is not base64 of the right size")
+    try:
+        decoded = base64.b64decode(text, validate=True)
+    except ValueError:
+        raise InvalidProofError(f"{name} is not valid base64") from None
+    if base64.b64encode(decoded).decode("ascii") != text:
+        raise InvalidProofError(f"{name} is not canonical base64")
+    if not 1 <= len(decoded) <= limit:
+        raise InvalidProofError(f"{name} is not base64 of the right size")
+    return decoded
 
 
 def timestamp(value: object) -> str:
