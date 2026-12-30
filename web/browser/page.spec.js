@@ -60,7 +60,7 @@ test("the digests, the block and the name are drawn", async ({ page }) => {
   await expect(page.locator("#brand svg")).toBeVisible();
 });
 
-for (const [width, height] of [[1280, 720], [1366, 768], [360, 740]]) {
+for (const [width, height] of [[1280, 720], [1366, 768], [360, 560]]) {
   test(`the missing audit is announced on the first screen, ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await expect(page.locator("#notice")).toContainText("not independently audited");

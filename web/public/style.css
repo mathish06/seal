@@ -459,6 +459,21 @@ a {
   .demo .verdict {
     min-height: 0;
   }
+
+  /* What Seal is, and that it is not audited, come before the picture. */
+  .side {
+    display: contents;
+  }
+
+  .side h1,
+  .side .lead,
+  .side .notice {
+    order: -1;
+  }
+
+  .side button {
+    justify-self: start;
+  }
 }
 
 @media (max-width: 40rem) {

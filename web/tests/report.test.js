@@ -49,7 +49,7 @@ test("the block shown is the one that dates the real proof", () => {
   assert.equal(Buffer.from(HEADER).toString("hex"), bitcoin.block_header);
   assert.equal(blockHash(HEADER), anchored.block_hash);
   const page = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
-    const shown = (label, value) =>
+  const shown = (label, value) =>
     assert.ok(page.includes(`<dt>${label}</dt><dd>${value}</dd>`), `${label}: ${value}`);
   const day = { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" };
   const time = (iso) =>

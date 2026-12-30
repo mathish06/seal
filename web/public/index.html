@@ -108,8 +108,8 @@
           </li>
         </ol>
         <p>
-          Keep the file, its proof, the public key of the log and a copy of the verifier: together
-          they can be checked offline, even if Seal no longer exists.
+          Keep the file, its proof, the public key of the log, and a copy of the verifier with the
+          libraries it needs: together they can be checked offline, even if Seal no longer exists.
         </p>
       </section>
 
@@ -159,9 +159,10 @@
         <div class="columns">
           <p>
             Most digital signatures in use today (RSA, elliptic curves) rest on mathematical
-            problems that a large quantum computer would solve. No such machine is known to exist yet. But a
-            contract or a patent may have to be proven in twenty years, and on the day those
-            signatures fall, whoever has such a machine could forge a proof and give it an old date.
+            problems that a large quantum computer would solve. No such machine is known to exist
+            yet. But a contract or a patent may have to be proven in twenty years, and on the day
+            those signatures fall, whoever has such a machine could forge a proof and give it an
+            old date.
           </p>
           <p>
             Seal signs with SLH-DSA, which NIST standardised from SPHINCS+ after a public evaluation
