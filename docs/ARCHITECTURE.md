@@ -279,7 +279,7 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
    - **Confiance** : le visiteur fait confiance au site qui sert la page. Le vérificateur autonome reste la référence.
    - **Hébergement** : GitHub Pages, gratuit pour un dépôt public, publié par la CI depuis `main` quand tous les contrôles passent. Limite : pas d'en-têtes HTTP au choix, donc rien n'empêche un autre site d'afficher la page dans un cadre. La licence AGPL est respectée par un lien vers le dépôt.
 
-   **Étape « Publication »** (dernière étape du jalon 6, car GitHub Pages demande un dépôt public ; le dépôt reste privé jusque-là, pour ne le montrer qu'une fois la date prouvée par les ancrages et la démo prête), dans cet ordre :
+   **Étape « Publication »** (dernière étape du jalon 6, car GitHub Pages demande un dépôt public ; le dépôt est resté privé jusque-là, pour ne le montrer qu'une fois la date prouvée par les ancrages et la démo prête), dans cet ordre :
    - `README.md` : pitch, GIF, schéma, threat model, usage, statut, avertissement « non audité » ;
    - `SECURITY.md` ;
    - `CONTRIBUTING.md` : pas de contribution de code externe pour l'instant, signalements bienvenus. Un CLA ne sera écrit que si cela change ;
@@ -291,7 +291,7 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
 
    Fini quand : le dépôt est public, le scan ne remonte rien (les jetons FreeTSA publics des vecteurs de test sont listés dans `.gitleaksignore`), le site est en ligne et `main` refuse un merge dont un check échoue.
 
-**Conventions** : `main` toujours verte, une branche par jalon, Conventional Commits, CI GitHub Actions (ruff, mypy strict, pytest + hypothesis), une issue par tâche, un milestone GitHub par jalon. Dépôt privé jusqu'à l'étape « Publication » ; d'ici là, le hook pre-push local compense en partie l'absence de protection de branche, et on vérifie que la CI est verte avant tout merge.
+**Conventions** : `main` toujours verte, une branche par jalon, Conventional Commits, CI GitHub Actions (ruff, mypy strict, pytest + hypothesis), une issue par tâche, un milestone GitHub par jalon. Dépôt public et `main` protégée depuis le 2026-12-30 : tout passe par une PR, dont les checks `quality`, `web` et `security` doivent être verts. Le hook pre-push local lance une partie de ces contrôles avant l'envoi.
 
 ## 8. Décisions ouvertes
 

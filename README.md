@@ -20,7 +20,7 @@ Show that a file already existed by a given date, and is still the same to the b
 ---
 
 > [!WARNING]
-> **Pre-release, not yet independently audited.** Milestones 1 to 5 of 6 are complete. The log server has no authentication and is not meant to be put online as it is. The only time-stamping authority is FreeTSA, a free service meant for development. Do not rely on Seal for legal or regulatory evidence yet. "Seal" is a working name.
+> **Pre-release, not yet independently audited.** All six milestones are complete. The log server has no authentication and is not meant to be put online as it is. The only time-stamping authority is FreeTSA, a free service meant for development. Do not rely on Seal for legal or regulatory evidence yet. "Seal" is a working name.
 
 ## Why Seal
 
@@ -397,7 +397,7 @@ Indicative figures, measured on one development machine; they vary with hardware
 | 3. Signatures | SLH-DSA signed tree heads, offline verification with a public key | ✅ Done |
 | 4. Anchoring | OpenTimestamps (Bitcoin) and RFC 3161 time-stamping, `seal upgrade` | ✅ Done |
 | 5. Service | HTTP log server, `seal file --server`, and a standalone verifier (Apache-2.0) | ✅ Done |
-| 6. Web | [Browser demo](web/README.md) with client-side hashing and verification | In progress: ready, published by CI once this repository is public |
+| 6. Web | [Browser demo](web/README.md) with client-side hashing and verification, [online](https://mathish06.github.io/seal/) | ✅ Done |
 
 The target design is documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (in French).
 
