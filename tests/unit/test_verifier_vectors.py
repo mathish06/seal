@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The standalone verifier against the frozen vectors, which no implementation wrote."""
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -8,9 +9,11 @@ import pytest
 from verifier_tools import Verifier, key_file, load
 
 from seal.core.signature import PublicKey
-from sealverify.errors import InvalidProofError
+from sealverify.check import check_file, check_proof
+from sealverify.errors import FileMismatchError, InvalidProofError, VerifierError
 from sealverify.files import hash_file
 from sealverify.merkle import leaf_hash, verify_inclusion
+from sealverify.proof import parse_proof
 from sealverify.signature import head_message, log_id
 
 Case = dict[str, Any]
@@ -115,3 +118,21 @@ def test_signed_message_of_the_vectors(case: Case) -> None:
 
     assert message.decode() == case["message"]
     assert PublicKey(alg="slh-dsa-sha2-128s", key=key).log_id == log_id(key)
+
+
+@pytest.mark.parametrize("group", load("damaged_proofs.json")["groups"], ids=["anchored", "path"])
+def test_the_verdicts_given_to_the_web_page_are_current(group: Case, tmp_path: Path) -> None:
+    """web/ is compared with these verdicts: they must stay those of this verifier."""
+    path, key = tmp_path / "file", bytes.fromhex(group["public_key"])
+    path.write_bytes(bytes.fromhex(group["content"]))
+    for case in group["cases"]:
+        start, end = case["at"], case["at"] + case["remove"]
+        text = group["proof"][:start] + case["insert"] + group["proof"][end:]
+        try:
+            proof = replace(parse_proof(text.encode()), anchors=())
+            check_proof(proof, key, allow_unsigned=False)
+            check_file(proof, hash_file(path, proof.subject.salt))
+        except (VerifierError, FileMismatchError):
+            assert not case["accepted"], case
+        else:
+            assert case["accepted"], case

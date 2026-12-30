@@ -172,7 +172,7 @@ seal/
 │   ├── property/      # hypothesis
 │   └── vectors/       # vecteurs de test figés (JSON)
 ├── docs/
-├── .githooks/         # hook pre-push : ruff, mypy, pytest
+├── .githooks/         # hook pre-push : ruff, mypy, pytest, tests de web/
 ├── LICENSE            # AGPL-3.0 (verifier/LICENSE : Apache-2.0)
 └── pyproject.toml
 ```
@@ -265,6 +265,14 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
 6. **Page web de démo** : hash côté navigateur, GIF de la démo web ajouté au README.
    Fini quand : la démo « un pixel modifié → ALTÉRÉ » tourne en ligne.
 
+   Décisions prises pour ce jalon :
+   - **Vérification seule** : la page ne scelle pas, car il faudrait un serveur en ligne, que l'absence d'authentification et la clé non chiffrée excluent (jalon 5).
+   - **Bibliothèques** : `@noble/hashes` et `@noble/post-quantum`, versions fixées, sans code exécuté à l'installation. WebCrypto, prévu à l'origine, ne sait pas hacher par blocs. Seule la version 1.0.0 de `@noble/hashes` a été auditée, et sans son BLAKE3 ; `@noble/post-quantum` ne l'a jamais été par un tiers.
+   - **Mêmes refus que les vérificateurs Python** : `JSON.parse` accepte les clés en double, `1.0` pour `1` et `-0` ; la page a donc son propre lecteur strict. Un test compare ses verdicts à ceux du vérificateur Python sur plus de mille preuves abîmées (`tests/vectors/damaged_proofs.json`). Une preuve non signée est toujours refusée.
+   - **Ancrages non vérifiés** : leur forme est contrôlée, et la page dit qu'elle ne les vérifie pas, en renvoyant au vérificateur autonome. C'est une exception à la règle qui veut qu'un ancrage ne soit jamais ignoré.
+   - **Confiance** : le visiteur fait confiance au site qui sert la page. Le vérificateur autonome reste la référence.
+   - **Hébergement** : à choisir ; le dépôt reste privé.
+
    **Étape « Publication »** (après le jalon 6 ; le dépôt reste privé jusque-là, pour ne le montrer qu'une fois la date prouvée par les ancrages et la démo en ligne), dans cet ordre :
    - `README.md` : pitch, GIF, schéma, threat model, usage, statut, avertissement « non audité » ;
    - `SECURITY.md` ;
@@ -283,7 +291,7 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
 
 - [ ] Nom du projet (« Seal » provisoire, probablement déjà pris sur PyPI et GitHub : à vérifier).
 - [x] Fréquence de publication des têtes de journal sur le serveur (jalon 5) : à chaque dépôt, comme le journal local.
-- [ ] Hash côté navigateur : SHA-256 via WebCrypto, BLAKE3 via WASM ; vérifier la taille du bundle.
+- [x] Hash côté navigateur (jalon 6) : SHA-256 et BLAKE3 par `@noble/hashes`, en JavaScript sans WASM ; 13 Ko compressés avec la vérification de signature.
 - [x] Gestion de la clé SLH-DSA du journal local (jalon 3) : fichier `0600` non chiffré à côté du journal ; une clé = un journal, pas de rotation dans le format.
 - [ ] Chiffrement de la clé SLH-DSA du serveur : non chiffrée au jalon 5, à revoir avant toute mise en ligne.
 - [ ] Langage du vérificateur autonome : Python seul, ou un second en Go ou Rust.

@@ -22,3 +22,6 @@ keys/
 
 # Local settings
 .claude/settings.local.json
+
+# JavaScript
+node_modules/

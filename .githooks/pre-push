@@ -44,5 +44,11 @@ for commit in $(printf '%s\n' "${commits[@]}" | sort -u); do
         run uv run ruff format --check .
         run uv run mypy --strict src verifier
         run uv run pytest --quiet
+        # Node.js is only needed for the web page: without it, CI checks that part.
+        if [ -d web ] && command -v npm >/dev/null; then
+            cd web
+            run npm ci --no-audit --no-fund --loglevel=error
+            run npm test
+        fi
     )
 done
