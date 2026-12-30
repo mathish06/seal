@@ -102,8 +102,9 @@ Dépendances entre modules : `core` ← `log` ← `api`/`cli` ; `signers` et `an
 
 ## Jalon en cours
 
-**Jalon 4 — Ancrages (en cours)** : des tiers attestent que le hash racine existait à une date donnée, avec un jeton RFC 3161 (FreeTSA) et OpenTimestamps (Bitcoin). Une PR par étape : 1. format ; 2. RFC 3161 ; 3. OpenTimestamps ; 4. CLI (`seal file --anchor`, `seal upgrade`) et docs.
-Choix du jalon (validés) : `docs/ARCHITECTURE.md` §7, jalon 4. Tant que les ancrages ne sont pas vérifiables, `seal verify` refuse toute preuve qui en contient. Aucun appel réseau dans les tests.
+**Jalon 4 — Ancrages (terminé à la fusion de l'étape 4)** : des tiers attestent que le hash racine existait à une date donnée, avec un jeton RFC 3161 (FreeTSA) et OpenTimestamps (Bitcoin). Une PR par étape : 1. format ; 2. RFC 3161 ; 3. OpenTimestamps ; 4. CLI (`seal file --anchor`, `seal upgrade`) et docs. Critère atteint le 2026-12-29 : une preuve réelle est passée de `pending` à `confirmed` (bloc Bitcoin 0000000000000000000157635c7e2093ed82c054c45ef5ddd875c5361ca9183e).
+Choix du jalon (validés) : `docs/ARCHITECTURE.md` §7, jalon 4. Aucun appel réseau dans les tests.
+Exceptions validées à la règle « un bit inversé fait échouer `verify` », fixées par des tests et signalées par la CLI : les ancrages ne sont pas signés (en retirer un passe inaperçu), et certains de leurs octets ne sont pas authentifiés (parties du jeton TSA, hauteur du bloc, contenu d'un ancrage `pending`).
 Fini quand : une preuve passe de `pending` à `confirmed` sur un vrai bloc Bitcoin, et la CI est verte.
 
 Jalon 1 (Core) : terminé, PR #1. Jalon 2 (Journal) : terminé, PR #2 et #3. Jalon 3 (Signatures) : terminé, PR #4 ; corrections de durabilité de la preuve et de `seal log check --key` ensuite. Choix de ces jalons : `docs/ARCHITECTURE.md` §7. L'étape « Publication » vient après le jalon 6 (`docs/ARCHITECTURE.md` §7).

@@ -97,7 +97,7 @@ def test_a_proof_verifies_offline_with_the_public_key_alone(
 
     assert verified.exit_code == 0, verified.output
     assert "signed by the log" in verified.output
-    assert "Not authenticated: filename piece.pdf" in verified.output
+    assert 'Not authenticated: filename "piece.pdf"' in verified.output
     assert without_key.exit_code == 2
     assert "needs the key of its log" in without_key.output
     assert "--key" in without_key.output
@@ -164,7 +164,9 @@ def test_an_unsigned_proof_is_checked_only_when_asked_and_says_so(sealed: Path) 
 
     assert result.exit_code == 0, result.output
     assert "This proof is not signed" in result.output
-    assert "Not authenticated: filename piece.pdf, timestamp 2001-01-01T00:00:00Z" in result.output
+    assert (
+        'Not authenticated: filename "piece.pdf", timestamp 2001-01-01T00:00:00Z' in result.output
+    )
 
 
 def test_the_report_names_where_the_key_comes_from(sealed: Path, tmp_path: Path) -> None:
@@ -373,7 +375,7 @@ def test_a_huge_key_file_is_not_loaded(
 
 
 @pytest.mark.parametrize("options", ["none", "log", "key", "unsigned"])
-def test_a_proof_with_an_anchor_gives_no_verdict_yet(
+def test_a_proof_with_a_bad_anchor_gives_no_verdict(
     sealed: Path, tmp_path: Path, private_log: Path, options: str
 ) -> None:
     key = public_key_of(None, tmp_path / "log.pub")
@@ -390,5 +392,5 @@ def test_a_proof_with_an_anchor_gives_no_verdict_yet(
     result = run("verify", sealed, *arguments)
 
     assert result.exit_code == 2
-    assert "anchors cannot be verified yet" in result.output
+    assert "the rfc3161 token is not valid" in result.output
     assert "VALID:" not in result.output

@@ -75,7 +75,7 @@ def test_two_seals_of_one_file_use_different_salts(sealed: Path, tmp_path: Path)
 def test_verify_states_what_is_not_guaranteed(sealed: Path) -> None:
     output = run("verify", sealed).output
 
-    assert "whoever holds it could sign any date" in output
+    assert "whoever holds that key could sign any date" in output
     assert "Not authenticated" in output
     assert "piece-12.pdf" in output
 
@@ -467,7 +467,7 @@ def test_a_filename_the_terminal_cannot_encode_is_escaped(tmp_path: Path, encodi
     result = start("verify", path, env=environment, capture_output=True)
 
     assert result.returncode == 0
-    assert "filename \\u5bb6.txt" in result.stdout
+    assert 'filename "\\u5bb6.txt"' in result.stdout
     assert result.stderr == ""
 
 

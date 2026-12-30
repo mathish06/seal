@@ -113,7 +113,7 @@ Règles :
 - Le sel reste dans la preuve, jamais dans le journal public.
 - Ce qui est ancré, c'est le `root_hash` d'une tête de journal ; un ancrage couvre toutes ses entrées.
 - L'ancrage OpenTimestamps passe de `pending` à `confirmed` via `seal upgrade`.
-- Tant que `seal verify` ne sait pas vérifier les ancrages (jalon 4, en cours), il lit le champ `anchors` mais **refuse** toute preuve qui en contient : un champ qu'on ne sait pas vérifier n'est jamais ignoré.
+- `seal verify` vérifie hors ligne chaque ancrage présent : un ancrage invalide, ou d'une autorité inconnue, refuse toute la preuve ; un ancrage `pending` est accepté et annoncé comme ne datant rien. Un champ qu'on ne sait pas vérifier n'est jamais ignoré. Les ancrages ne sont pas couverts par la signature du journal : en retirer un passe inaperçu, et `verify` le rappelle.
 - `log_id` et `tree_head.signature` vont ensemble (tous deux ou aucun). Une preuve signée n'est jamais acceptée sans la clé publique de son journal, et une clé n'accepte jamais une preuve non signée. La CLI refuse une preuve non signée sauf avec `--allow-unsigned` : sans cela, le code de sortie 0 voudrait dire « signature vérifiée » pour une preuve et « rien de vérifié » pour une autre. `--key` et `--log` donnés ensemble doivent désigner le même journal.
 
 Valeurs acceptées en version 1 (toute autre valeur rend la preuve invalide) :
@@ -144,7 +144,9 @@ seal/
 │   ├── files.py       # fichier à sceller ou vérifier : lecture par blocs, nom de la preuve ; clé publique d'un journal
 │   ├── log_commands.py # seal log head | seal log check | seal log key
 │   ├── verify_command.py # seal verify
-│   └── cli.py         # seal file | upgrade, et assemble les commandes
+│   ├── anchor_commands.py # seal upgrade, et l'ancrage de seal file --anchor
+│   ├── proof_files.py # lecture, création et remplacement atomiques des preuves
+│   └── cli.py         # seal file, et assemble les commandes
 ├── verifier/          # vérificateur autonome, sans dépendance au package
 ├── web/               # page statique : hash côté navigateur + vérification
 ├── tests/
@@ -222,6 +224,10 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
    - **Réseau** : les requêtes passent toutes par `seal.anchors.http` (https, sans redirection, taille bornée) ; la bibliothèque `opentimestamps` ne sert qu'à lire et écrire le format. La durée n'est pas strictement bornée : un serveur connu et hostile peut retenir la commande en envoyant ses en-têtes au compte-gouttes, et il faut alors l'interrompre.
    - **Un calendrier hostile ne gâche pas l'ancre** : à l'envoi, seuls les chemins vers un calendrier connu sont gardés de chaque réponse ; à la complétion, les blocs proposés sont essayés à tour de rôle, réponse par réponse. Un en-tête daté d'avant 2023 est refusé : aucun bloc n'atteignait alors le seuil.
    - **Rien ne part sur le réseau sans demande** : `seal file --anchor` ou `seal upgrade`. `seal verify` reste hors ligne.
+   - **Interfaces** : `core` définit `AnchorVerifier`, que `verify_proof` reçoit comme il reçoit la clé ; `anchors` implémente un `AnchorProvider` par type d'ancrage (demander, compléter, vérifier).
+   - **TSA** : FreeTSA seulement, adresse et certificat racine épinglés dans le paquet (empreinte SHA-256 `a6379e7cecc05faa3cbf076013d745e327bbbaa38c0b9af22469d4701d18aabc`, valable jusqu'en 2041). Le nom écrit dans une preuve ne sert qu'à choisir parmi les autorités connues.
+   - **`seal upgrade` demande aussi les ancrages manquants** et complète les autres ; un échec garde tout ce qui était là.
+   - **`seal file --anchor` écrit d'abord la preuve**, puis la remplace atomiquement par sa version ancrée. Si un tiers échoue, la preuve est conservée et le code de sortie est 2.
 
 5. **API + vérificateur autonome**.
    Fini quand : le vérificateur valide une preuve sans importer le package `seal`.

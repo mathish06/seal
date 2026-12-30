@@ -96,7 +96,7 @@ def test_a_signed_proof_from_a_larger_log_needs_no_log(three: list[Path]) -> Non
 
     assert result.exit_code == 0, result.output
     assert "Entry 1 of the 2 entries signed by the log" in result.output
-    assert "whoever holds it could sign any date" in result.output
+    assert "whoever holds that key could sign any date" in result.output
 
 
 def test_an_unsigned_proof_from_a_larger_log_needs_the_log(

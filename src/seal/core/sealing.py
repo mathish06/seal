@@ -4,6 +4,7 @@
 import hmac
 from datetime import datetime
 
+from seal.core.anchor import AnchorDate, AnchorVerifier
 from seal.core.digests import FileDigests
 from seal.core.errors import FileMismatchError, InvalidProofError
 from seal.core.merkle import leaf_hash, merkle_root, verify_inclusion
@@ -38,11 +39,13 @@ def verify_proof(
     digests: FileDigests,
     trusted_head: TreeHead | None = None,
     trusted_key: TrustedKey | None = None,
-) -> None:
+    anchor_verifier: AnchorVerifier | None = None,
+) -> tuple[AnchorDate, ...]:
     """Raise unless the proof is coherent and describes the file behind these digests.
 
     The digests must come from the file itself, hashed with the salt of the proof.
     Failure is an exception and not a return value, so that it cannot be ignored.
+    Return what the anchors say, in their order: nothing for a proof without anchors.
 
     An inclusion path does not bind the tree size: something must vouch for the head.
     - With a trusted key, the head must carry its valid signature: size, root and
@@ -52,11 +55,34 @@ def verify_proof(
     - With neither, only the single-entry tree of seal_digests is accepted.
     A signed proof is never accepted without a key: a signature that is not checked
     would make VALID mean more than it does. The filename is never authenticated.
-    A proof with anchors is refused: nothing checks them yet, and ignoring them would let
-    a forged one pass as verified.
+
+    Anchors follow the same rule: without a verifier an anchored proof is refused, since
+    ignoring them would let a forged one pass as verified. They are not part of what the
+    key signs, so removing one goes unnoticed: a date rests only on the anchors present.
     """
-    if proof.anchors:
-        raise InvalidProofError("anchors cannot be verified yet")
+    if proof.anchors and anchor_verifier is None:
+        raise InvalidProofError("checking anchors needs an anchor verifier")
+    _check_head(proof, trusted_head, trusted_key)
+    log, head = proof.log, proof.log.tree_head
+    expected_leaf = leaf_hash(proof.subject.digests.leaf_data())
+    if not hmac.compare_digest(expected_leaf, log.leaf_hash):
+        raise InvalidProofError("leaf_hash does not match the digests of the proof")
+    verify_inclusion(
+        log.leaf_hash, log.leaf_index, head.tree_size, log.inclusion_path, head.root_hash
+    )
+    dates = (
+        ()
+        if anchor_verifier is None
+        else tuple(anchor_verifier.verify(anchor, head.root_hash) for anchor in proof.anchors)
+    )
+    _check_file(proof.subject.digests, digests)
+    return dates
+
+
+def _check_head(
+    proof: Proof, trusted_head: TreeHead | None, trusted_key: TrustedKey | None
+) -> None:
+    """Require something that vouches for the tree head, and check it."""
     log, head = proof.log, proof.log.tree_head
     if trusted_key is not None:
         check_head_signature(head, log.log_id, trusted_key)
@@ -68,13 +94,6 @@ def verify_proof(
         raise InvalidProofError(
             "a proof from a larger log needs a trusted tree head, or the key of its log"
         )
-    expected_leaf = leaf_hash(proof.subject.digests.leaf_data())
-    if not hmac.compare_digest(expected_leaf, log.leaf_hash):
-        raise InvalidProofError("leaf_hash does not match the digests of the proof")
-    verify_inclusion(
-        log.leaf_hash, log.leaf_index, head.tree_size, log.inclusion_path, head.root_hash
-    )
-    _check_file(proof.subject.digests, digests)
 
 
 def _check_trusted_head(head: TreeHead, trusted: TreeHead) -> None:
