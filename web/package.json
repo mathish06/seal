@@ -1,6 +1,6 @@
 {
   "name": "seal-web",
-  "description": "Verify a Seal proof in the browser. Not published to npm.",
+  "description": "Seal a file and verify a proof in the browser. Not published to npm.",
   "version": "0.0.0",
   "private": true,
   "license": "AGPL-3.0-or-later",

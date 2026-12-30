@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The checker: it opens on a sealed sample, then takes the visitor's own files. */
 
-import { byId, clear, show } from "./dom.js";
+import { byId, clear, onChoice, show } from "./dom.js";
 import { MAX_PROOF_SIZE, MAX_PUBLIC_KEY_SIZE } from "./proof.js";
 import { type Report, check, quoted } from "./report.js";
 import { type Chosen, ROLES, type Role, sortFiles } from "./roles.js";
@@ -100,27 +100,21 @@ class Checker {
   private acceptDrops(): void {
     const zone = byId("drop", HTMLElement);
     const highlight = (on: boolean): void => void zone.classList.toggle("over", on);
+    const sealing = byId("seal-drop", HTMLElement);
     document.addEventListener("dragover", (event) => {
       event.preventDefault();
-      highlight(true);
+      highlight(!(event.target instanceof Node && sealing.contains(event.target)));
     });
     document.addEventListener("dragleave", (event) => {
       if (event.relatedTarget === null) highlight(false);
     });
     document.addEventListener("drop", (event) => {
-      event.preventDefault();
       highlight(false);
+      if (event.defaultPrevented) return; // dropped on the part that seals
+      event.preventDefault();
       this.sort(Array.from(event.dataTransfer?.files ?? []));
     });
   }
-}
-
-function onChoice(input: HTMLInputElement, take: (files: readonly File[]) => void): void {
-  input.addEventListener("change", () => {
-    const files = Array.from(input.files ?? []);
-    input.value = ""; // choosing the same file again must check it again
-    take(files);
-  });
 }
 
 /** One byte over the limit is enough for the parser to refuse the file. */

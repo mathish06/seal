@@ -21,6 +21,14 @@ export function byId<T extends HTMLElement>(id: string, type: new () => T): T {
   return element;
 }
 
+export function onChoice(input: HTMLInputElement, take: (files: readonly File[]) => void): void {
+  input.addEventListener("change", () => {
+    const files = Array.from(input.files ?? []);
+    input.value = ""; // choosing the same file again must count again
+    take(files);
+  });
+}
+
 /** Text only, never HTML: a line can quote the proof. */
 export function show(report: Report): void {
   say(WORDS[report.verdict], report.lines, report.verdict);
