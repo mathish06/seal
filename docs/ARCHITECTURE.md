@@ -65,7 +65,7 @@ Uniquement des primitives publiques et étudiées, prises dans des bibliothèque
 | Brique | Choix v1 | Pourquoi |
 | --- | --- | --- |
 | Empreinte du fichier | SHA-256 **et** BLAKE3 sur `sel ‖ fichier` | Deux familles indépendantes |
-| Sel | 32 octets aléatoires (`secrets.token_bytes`, ou `crypto.getRandomValues` dans le navigateur) par fichier | Empêche de deviner un fichier court |
+| Sel | 32 octets aléatoires (`secrets.token_bytes`) par fichier | Empêche de deviner un fichier court |
 | Feuille du Merkle tree | `SHA-256(0x00 ‖ sha256 ‖ blake3)` | Séparation de domaine RFC 9162 (0x00 feuille, 0x01 nœud) |
 | Arbre et journal | Merkle tree append-only, RFC 9162 | Preuves d'inclusion et de cohérence en log₂(n) |
 | Signature des têtes | SLH-DSA-SHA2-128s (FIPS 205) | Post-quantique, ne repose que sur les fonctions de hachage |
@@ -166,7 +166,7 @@ seal/
 │   ├── proof_files.py # lecture, création et remplacement atomiques des preuves
 │   └── cli.py         # seal file, et assemble les commandes
 ├── verifier/          # vérificateur autonome (verify.py + sealverify/), sans dépendance au package
-├── web/               # page statique : hash côté navigateur, scellement et vérification
+├── web/               # page statique : hash côté navigateur + vérification
 ├── tests/
 │   ├── unit/
 │   ├── property/      # hypothesis
@@ -267,7 +267,7 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
    Fini quand : la démo « un octet modifié → ALTÉRÉ » tourne en ligne.
 
    Décisions prises pour ce jalon :
-   - **Scellement sans serveur** (ajouté après le jalon) : la page crée une preuve non signée, celle d'un arbre à une seule feuille, dans le format v1 inchangé. Elle ne prouve jamais l'origine, ni la date tant qu'un ancrage confirmé (`seal upgrade`) ne la donne pas, et la page le dit. Une preuve signée demanderait un serveur en ligne, que l'absence d'authentification et la clé non chiffrée excluent (jalon 5).
+   - **Vérification seule** : la page ne scelle pas, car il faudrait un serveur en ligne, que l'absence d'authentification et la clé non chiffrée excluent (jalon 5). Un scellement sans serveur a été essayé (PR #31) puis retiré : sa preuve, sans date ni signature, était refusée par le vérificateur de la page et demandait quand même la ligne de commande.
    - **Bibliothèques** : `@noble/hashes` et `@noble/post-quantum`, versions fixées, sans code exécuté à l'installation. WebCrypto, prévu à l'origine, ne sait pas hacher par blocs. Seule la version 1.0.0 de `@noble/hashes` a été auditée, et sans son BLAKE3 ; `@noble/post-quantum` ne l'a jamais été par un tiers.
    - **Mêmes refus que les vérificateurs Python** : `JSON.parse` accepte les clés en double, `1.0` pour `1` et `-0` ; la page a donc son propre lecteur strict. Un test compare ses verdicts à ceux du vérificateur Python sur plus de mille preuves abîmées (`tests/vectors/damaged_proofs.json`). Une preuve non signée est toujours refusée.
    - **Ancrages non vérifiés** : leur forme est contrôlée, et la page dit qu'elle ne les vérifie pas, en renvoyant au vérificateur autonome. C'est une exception à la règle qui veut qu'un ancrage ne soit jamais ignoré.
@@ -275,7 +275,7 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
    - **Contrat de la démo** : un contrat d'exemple, dont un octet change (48 000 euros deviennent 49 000). Il remplace l'image en pixels, plus parlant pour un cabinet ou une entreprise. Il est scellé par un journal créé pour l'occasion, dont la clé privée a été supprimée ; sa preuve est publique, sel compris.
    - **Fichiers du visiteur** : jamais mélangés à ceux de l'exemple. Déposés ensemble, ils sont reconnus à leur nom (`.seal.json`, `.pub`) ; deux fichiers pour le même rôle sont refusés plutôt que devinés.
    - **Présentation** : sombre et sobre, où chaque couleur garde un seul sens (fichier, journal, signature, Bitcoin, anomalie). La police Archivo (licence OFL) est servie avec le site.
-   - **Contenu** : la première page vérifie, scelle, puis explique le scellement, les attaques possibles et ce qu'un sceau ne prouve pas ; la seconde détaille la date Bitcoin et la signature post-quantique. Le bloc Bitcoin affiché est celui de la preuve réelle du jalon 4 ; la seconde page recalcule son hash, sans vérifier le chemin qui y mène. L'absence d'audit reste annoncée dès le premier écran.
+   - **Contenu** : la première page vérifie, puis explique le scellement, les attaques possibles et ce qu'un sceau ne prouve pas ; la seconde détaille la date Bitcoin et la signature post-quantique. Le bloc Bitcoin affiché est celui de la preuve réelle du jalon 4 ; la seconde page recalcule son hash, sans vérifier le chemin qui y mène. L'absence d'audit reste annoncée dès le premier écran.
    - **Confiance** : le visiteur fait confiance au site qui sert la page. Le vérificateur autonome reste la référence.
    - **Hébergement** : GitHub Pages, gratuit pour un dépôt public, publié par la CI depuis `main` quand tous les contrôles passent. Limite : pas d'en-têtes HTTP au choix, donc rien n'empêche un autre site d'afficher la page dans un cadre. La licence AGPL est respectée par un lien vers le dépôt.
 

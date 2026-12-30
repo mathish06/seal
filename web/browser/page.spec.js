@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The page as a visitor uses it, in a real browser. */
 
-import { createHash } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 
 import { expect, test } from "@playwright/test";
@@ -153,19 +152,19 @@ test("the visitor's files are never mixed with the sample", async ({ page }) => 
 });
 
 /** Drop files beside the zone. With a button, press it just before, in the same instant. */
-const drop = (page, files, button = null, target = "footer") =>
+const drop = (page, files, button = null) =>
   page.evaluate(
-    ([dropped, pressed, where]) => {
+    ([dropped, pressed]) => {
       const dataTransfer = new DataTransfer();
       for (const [name, content] of dropped) dataTransfer.items.add(new File([content], name));
       if (pressed !== null) document.getElementById(pressed).click();
       return ["dragover", "drop"].map((type) => {
         const event = new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true });
-        document.querySelector(where).dispatchEvent(event);
+        document.querySelector("footer").dispatchEvent(event);
         return event.defaultPrevented;
       });
     },
-    [files, button, target],
+    [files, button],
   );
 const text = (path) => [path.split("/").pop(), readFileSync(path, "utf8")];
 
@@ -293,93 +292,6 @@ test("nothing is requested while files are checked", async ({ page }) => {
   await expect(verdictOf(page)).toHaveText("Altered");
   await expect(await check(page, CONTRACT, PROOF, KEY)).toContainText("Valid");
   expect(requests).toEqual([]);
-});
-
-test("a visitor seals a file, and nothing is sent", async ({ page }, info) => {
-  const requests = [];
-  page.on("request", (request) => requests.push(request.url()));
-  await expect(page.locator("#seal-result")).toBeHidden();
-  await page.locator("#choose-seal").setInputFiles(CONTRACT);
-  const link = page.getByRole("link", { name: "Download the proof" });
-  const downloading = page.waitForEvent("download");
-  await link.click();
-  const download = await downloading;
-  expect(download.suggestedFilename()).toBe("contract.txt.seal.json");
-  const path = info.outputPath("proof.seal.json");
-  await download.saveAs(path);
-  const proof = JSON.parse(readFileSync(path, "utf8"));
-  const { salt, digests, filename } = proof.subject;
-  const hash = createHash("sha256").update(Buffer.from(salt, "hex"));
-  expect(digests.sha256).toBe(hash.update(readFileSync(CONTRACT)).digest("hex"));
-  expect(filename).toBe("contract.txt");
-  expect(requests.filter((url) => !url.startsWith("blob:"))).toEqual([]);
-  // The salt is only in the proof, and the sample above is still what was checked.
-  expect(await page.content()).not.toContain(salt);
-  await expect(verdictOf(page)).toHaveText("Valid");
-});
-
-test("a file that cannot be sealed leaves no earlier proof on screen", async ({ page }, info) => {
-  await page.locator("#choose-seal").setInputFiles(CONTRACT);
-  await expect(page.locator("#seal-result")).toBeVisible();
-  const path = info.outputPath("back\\slash.txt");
-  writeFileSync(path, "a");
-  await page.locator("#choose-seal").setInputFiles(path);
-  await expect(page.locator("#seal-note")).toContainText("Rename the file");
-  await expect(page.locator("#seal-result")).toBeHidden();
-  await expect(page.locator("#seal-download")).not.toHaveAttribute("href");
-});
-
-test("a file dropped on the part that seals is sealed, not checked", async ({ page }) => {
-  const on = "#seal-note";
-  expect(await drop(page, [["a.txt", "a"]], null, on)).toEqual([true, true]);
-  await expect(page.locator("#seal-name")).toHaveText("a.txt");
-  await expect(page.locator("#seal-result")).toBeVisible();
-  await expect(verdictOf(page)).toHaveText("Valid");
-  await expect(page.locator(".drop.over")).toHaveCount(0);
-  await drop(page, [["a.txt", "a"], ["b.txt", "b"]], null, on);
-  await expect(page.locator("#seal-note")).toContainText("one file at a time");
-  await expect(page.locator("#seal-result")).toBeHidden();
-});
-
-test("a file chosen during a seal replaces it", async ({ page }) => {
-  // The first file is held back until the second one is sealed.
-  await page.evaluate(() => {
-    const read = Blob.prototype.arrayBuffer;
-    const gate = new Promise((resolve) => (window.release = resolve));
-    Blob.prototype.arrayBuffer = async function () {
-      if (this.size === 5) await gate;
-      return read.call(this);
-    };
-  });
-  await page.locator("#choose-seal").setInputFiles(file("first.txt", Buffer.from("first")));
-  await expect(page.locator("#seal-note")).toContainText("Sealing");
-  await page.locator("#choose-seal").setInputFiles(file("second.txt", Buffer.from("second")));
-  await expect(page.locator("#seal-name")).toHaveText("second.txt");
-  const link = page.locator("#seal-download");
-  const href = await link.getAttribute("href");
-  await page.evaluate(() => window.release());
-  await page.waitForTimeout(500);
-  await expect(page.locator("#seal-name")).toHaveText("second.txt");
-  await expect(link).toHaveAttribute("href", href);
-});
-
-test("a file that changes during a seal gives no proof", async ({ page }, info) => {
-  const path = info.outputPath("draft.txt");
-  writeFileSync(path, "draft");
-  await page.evaluate(() => {
-    const read = Blob.prototype.arrayBuffer;
-    const gate = new Promise((resolve) => (window.release = resolve));
-    Blob.prototype.arrayBuffer = async function () {
-      await gate;
-      return read.call(this);
-    };
-  });
-  await page.locator("#choose-seal").setInputFiles(path);
-  await expect(page.locator("#seal-note")).toContainText("Sealing");
-  writeFileSync(path, "another draft, longer");
-  await page.evaluate(() => window.release());
-  await expect(page.locator("#seal-note")).toContainText("could not be read");
-  await expect(page.locator("#seal-result")).toBeHidden();
 });
 
 test("the pages fit a phone", async ({ page }) => {
