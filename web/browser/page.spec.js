@@ -87,6 +87,21 @@ test("a visitor checks their own file", async ({ page }) => {
   await expect(await check(page, demo("picture.bmp"), key, key)).toContainText("NO VERDICT");
 });
 
+test("a file changed during a check can be checked at once", async ({ page }) => {
+  const large = file("large.bin", Buffer.alloc(40 * 2 ** 20));
+  await page.locator("#file").setInputFiles(large);
+  await page.locator("#proof").setInputFiles(demo("picture.bmp.seal.json"));
+  await page.locator("#key").setInputFiles(demo("log.pub"));
+  await page.locator("#check").click();
+  await page.locator("#file").setInputFiles(demo("picture.bmp"));
+  await page.locator("#check").click();
+  await expect(page.locator("#own-verdict")).toContainText("VALID");
+  // The first check ends later, and must not replace the verdict.
+  await page.waitForTimeout(1500);
+  await expect(page.locator("#own-verdict")).toContainText("VALID");
+  await expect(page.locator("#check")).toHaveText("Check this file");
+});
+
 test("anchors are said not to be checked", async ({ page }) => {
   const { content, proof, public_key: publicKey } = load("anchored_proof.json");
   const key = JSON.stringify({
@@ -117,7 +132,7 @@ test("a file name in a proof cannot add anything to the page", async ({ page }) 
   await expect(name).toContainText(`<img src=x>” \\u{202e}${claim}`);
   // Alone in a frame that nothing gets out of, away from the lines of the report.
   await expect(verdict.locator("p", { hasText: "This page checked" })).toHaveCount(0);
-  await expect(name).toHaveCSS("overflow", "hidden");
+  await expect(name).toHaveCSS("overflow", "auto");
   await expect(verdict.locator("img")).toHaveCount(0);
 });
 

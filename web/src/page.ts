@@ -15,24 +15,24 @@ function startOwnFile(): void {
   const button = byId("check", HTMLButtonElement);
   const result = byId("own-verdict", HTMLElement);
   let latest = 0;
-  let busy = false;
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const [file, proof, key] = inputs.map((input) => input.files?.[0]);
-    if (busy || file === undefined || proof === undefined || key === undefined) return;
+    if (file === undefined || proof === undefined || key === undefined) return;
     const turn = (latest += 1);
-    busy = true; // not disabled: the button would lose the keyboard focus
+    // Not disabled: the button would lose the keyboard focus. Another click starts again.
     button.textContent = "Checking…";
     void run(file, proof, key).then((report) => {
-      busy = false;
+      if (turn !== latest) return; // other files were chosen, or another check was started
       button.textContent = "Check this file";
-      if (turn === latest) show(result, report);
+      show(result, report);
     });
   });
   // A verdict must not stay next to files it is not about.
   form.addEventListener("change", () => {
     latest += 1;
+    button.textContent = "Check this file";
     delete result.dataset["verdict"];
     result.replaceChildren();
   });

@@ -119,7 +119,7 @@ canvas {
   max-height: 6.5rem;
   margin-bottom: var(--unit);
   padding: var(--unit);
-  overflow: hidden;
+  overflow: auto;
   background: color-mix(in srgb, var(--deep) 9%, transparent);
 }
 
