@@ -12,6 +12,7 @@ import { hashFile } from "./digests.js";
 import { byId, show } from "./dom.js";
 import { parseProof } from "./proof.js";
 import { check } from "./report.js";
+import { strip } from "./strip.js";
 
 const SCALE = 16;
 const MOVES: Record<string, [number, number]> = {
@@ -60,8 +61,8 @@ class Demo {
     ]);
     if (turn !== this.latest) return; // another pixel changed in the meantime
     show(byId("demo-verdict", HTMLElement), report);
-    strip("sha256", this.proof.subject.sha256, digests.sha256);
-    strip("blake3", this.proof.subject.blake3, digests.blake3);
+    compare("sha256", this.proof.subject.sha256, digests.sha256);
+    compare("blake3", this.proof.subject.blake3, digests.blake3);
     this.restore.disabled = report.verdict === "VALID";
   }
 
@@ -126,26 +127,9 @@ function paint(canvas: HTMLCanvasElement, bitmap: Bitmap, cursor: Cell | null): 
 }
 
 /** The bytes of a digest as shades, the sealed ones above those of the picture shown. */
-function strip(name: string, sealed: Uint8Array, current: Uint8Array): void {
+function compare(name: string, sealed: Uint8Array, current: Uint8Array): void {
   const same = equalBytes(sealed, current);
-  byId(`${name}-sealed`, HTMLElement).replaceChildren(...cells(sealed));
-  byId(`${name}-current`, HTMLElement).replaceChildren(...cells(current));
+  byId(`${name}-sealed`, HTMLElement).replaceChildren(strip(sealed));
+  byId(`${name}-current`, HTMLElement).replaceChildren(strip(current));
   byId(`${name}-note`, HTMLElement).textContent = same ? "identical" : "different";
-}
-
-function cells(digest: Uint8Array): SVGSVGElement[] {
-  const svg = "http://www.w3.org/2000/svg";
-  const image = document.createElementNS(svg, "svg");
-  image.setAttribute("viewBox", `0 0 ${digest.length} 1`);
-  image.setAttribute("preserveAspectRatio", "none");
-  image.setAttribute("shape-rendering", "crispEdges");
-  digest.forEach((byte, x) => {
-    const cell = document.createElementNS(svg, "rect");
-    cell.setAttribute("x", String(x));
-    cell.setAttribute("width", "1");
-    cell.setAttribute("height", "1");
-    cell.setAttribute("fill", `hsl(${215 - byte / 9} 75% ${12 + byte / 3.2}%)`);
-    image.append(cell);
-  });
-  return [image];
 }

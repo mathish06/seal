@@ -41,6 +41,17 @@ test("changing the same pixel twice gives the sealed picture back", async ({ pag
   await expect(page.locator("#demo-verdict")).toContainText("VALID");
 });
 
+test("one changed bit of the Bitcoin block takes its zeros away", async ({ page }) => {
+  const hash = page.locator("#block-hash");
+  const real = load("anchored_proof.json").block_hash;
+  await expect(hash).toHaveText(real);
+  await page.getByRole("button", { name: "Change one bit of the block" }).click();
+  await expect(hash).not.toHaveText(/^000/);
+  await expect(page.locator("#block-note")).toContainText("Bitcoin rejects it");
+  await page.getByRole("button", { name: "Put the real block back" }).click();
+  await expect(hash).toHaveText(real);
+});
+
 test("the check button keeps the keyboard focus", async ({ page }) => {
   await page.locator("#file").setInputFiles(demo("picture.bmp"));
   await page.locator("#proof").setInputFiles(demo("picture.bmp.seal.json"));

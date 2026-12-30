@@ -21,8 +21,14 @@
   </head>
   <body>
     <header>
-      <p class="brand">Seal</p>
-      <p class="status">Demo of a project that has not been independently audited</p>
+      <p id="brand" class="brand"><span class="visually-hidden">Seal</span></p>
+      <nav aria-label="On this page">
+        <a href="#how">How it works</a>
+        <a href="#bitcoin">Bitcoin</a>
+        <a href="#quantum">Post-quantum</a>
+        <a href="#attempts">Security</a>
+        <a href="#check-title">Check a file</a>
+      </nav>
     </header>
 
     <main>
@@ -39,6 +45,10 @@
         </div>
         <div class="side">
           <h1 id="demo-title">This picture is sealed. Change one pixel.</h1>
+          <p class="lead">
+            Seal proves that a file is exactly the one that existed on a given date, without ever
+            disclosing it.
+          </p>
           <div id="demo-verdict" class="verdict" aria-live="polite"></div>
           <button id="restore" type="button" disabled>Restore the picture</button>
         </div>
@@ -56,13 +66,155 @@
         </dl>
         <p class="caption">
           Each strip shows the 32 bytes of a digest as shades. One pixel is enough to give
-          two different digests.
+          two different digests. Seal is a pre-release and
+          <a href="#status">has not been independently audited yet</a>.
         </p>
       </section>
 
-      <section class="own" aria-labelledby="own-title">
+      <section id="how" class="how" aria-labelledby="how-title">
+        <h2 id="how-title">What happens when a file is sealed</h2>
+        <ol>
+          <li>
+            <h3>The file is reduced to two digests</h3>
+            <p>
+              On your computer, SHA-256 and BLAKE3 each turn the file and a random salt into 32
+              bytes. The file itself is never sent.
+            </p>
+          </li>
+          <li>
+            <h3>They enter a log that only grows</h3>
+            <p>
+              A single hash of the two digests is added to a Merkle tree, the structure behind
+              the public logs of web certificates (Certificate Transparency, RFC 9162).
+            </p>
+          </li>
+          <li>
+            <h3>The log signs its new state</h3>
+            <p>
+              The signature covers every entry so far, and the date. It is post-quantum: SLH-DSA,
+              standardised by NIST as FIPS 205.
+            </p>
+          </li>
+          <li>
+            <h3>Bitcoin can date it too</h3>
+            <p>
+              On request, a hash of that state goes into a Bitcoin block. From then on, the date
+              no longer depends on the owner of the log.
+            </p>
+          </li>
+        </ol>
+        <p>
+          You keep the proof, a small file. It can be checked offline, for as long as you keep it,
+          even if Seal no longer exists.
+        </p>
+      </section>
+
+      <section id="bitcoin" class="bitcoin" aria-labelledby="bitcoin-title">
+        <div class="inner">
+          <div>
+            <h2 id="bitcoin-title">A date that nobody can move back</h2>
+            <p>
+              A date written by one company is worth what that company is worth. So Seal can have
+              it confirmed by the Bitcoin blockchain, through the open OpenTimestamps protocol.
+            </p>
+            <p>
+              Each block needs an enormous amount of computation, and carries the hash of the block
+              before it. To move a date back, someone would have to redo that work, and all the work
+              done since, faster than the rest of the network.
+            </p>
+            <p>
+              Only a hash reaches Bitcoin. Seal has no token, and you need no cryptocurrency.
+            </p>
+          </div>
+          <div class="block">
+            <h3>A real one, from our own tests</h3>
+            <dl>
+              <div><dt>File sealed</dt><dd>29 December 2026, 15:15:50 UTC</dd></div>
+              <div><dt>Bitcoin block</dt><dd>982191</dd></div>
+              <div><dt>Block dated</dt><dd>29 December 2026, 16:12:31 UTC</dd></div>
+            </dl>
+            <p class="label">The 80 bytes of the block header</p>
+            <div id="block-strip" class="strip"></div>
+            <p class="label">Its hash, computed just now by your browser</p>
+            <p id="block-hash" class="hash"></p>
+            <p id="block-note" aria-live="polite"></p>
+            <button id="tamper" type="button">Change one bit of the block</button>
+            <p class="small">
+              Look up block 982191 in any Bitcoin explorer: it shows the same hash. The time of a
+              block is accurate to about two hours.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section id="quantum" class="quantum" aria-labelledby="quantum-title">
+        <h2 id="quantum-title">Why post-quantum, and why now</h2>
+        <div class="columns">
+          <p>
+            Most digital signatures in use today (RSA, elliptic curves) rest on mathematical
+            problems that a large quantum computer would solve. No such machine exists yet. But a
+            contract or a patent may have to be proven in twenty years, and on the day those
+            signatures fall, anyone could forge a proof and give it an old date.
+          </p>
+          <p>
+            Seal signs with SLH-DSA, chosen by NIST after a public international competition. Its
+            security rests only on hash functions, against which no quantum attack is known that
+            would make a forgery practical. The digests, the log and the Bitcoin date rest on hash
+            functions too.
+          </p>
+        </div>
+      </section>
+
+      <section id="attempts" class="attempts" aria-labelledby="attempts-title">
+        <h2 id="attempts-title">What someone could try</h2>
+        <table>
+          <thead>
+            <tr><th scope="col">The attempt</th><th scope="col">What happens</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Change a sealed file, even by one bit</th>
+              <td>Both digests change, and the file is reported as altered.</td>
+            </tr>
+            <tr>
+              <th scope="row">Edit the date in a proof</th>
+              <td>The date is signed. The signature no longer matches, and the proof is refused.</td>
+            </tr>
+            <tr>
+              <th scope="row">Make a false proof with one's own key</th>
+              <td>
+                It is refused, because you check with the public key of the real log. Get that key
+                from someone you trust, never along with the proof.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Remove or rewrite an entry of the log</th>
+              <td>
+                Every later state of the log depends on it. Anyone who kept an earlier signed state
+                can show that the log no longer extends it.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Backdate a seal, as the owner of the log</th>
+              <td>
+                The owner could sign a false date, but could not get it into an old Bitcoin block.
+                This is why an important proof should be anchored.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Learn what was sealed</th>
+              <td>
+                The log only receives a salted hash. Without the proof, which you keep private, it
+                says nothing about the file, not even its name.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="own" aria-labelledby="check-title">
         <div>
-          <h2 id="own-title">Check your own file</h2>
+          <h2 id="check-title">Check your own file</h2>
           <p>
             The three files are read here, in your browser, and this page sends them nowhere.
           </p>
@@ -89,7 +241,32 @@
       </section>
 
       <section class="limits" aria-labelledby="limits-title">
-        <h2 id="limits-title">What this page can tell you</h2>
+        <h2 id="limits-title">What a seal does not prove</h2>
+        <ul>
+          <li>
+            <strong>The truth of the content.</strong> A false statement can be sealed. The seal
+            shows that it has not changed since.
+          </li>
+          <li>
+            <strong>Who wrote it.</strong> The seal says that the file existed, not whose it is.
+          </li>
+          <li>
+            <strong>What happened in between.</strong> A file changed and then put back exactly as
+            it was is the same file, so it is valid again. Try it with a pixel.
+          </li>
+        </ul>
+        <h2 id="status">Where the project stands</h2>
+        <ul>
+          <li>
+            <strong>Not independently audited yet.</strong> Do not rely on Seal for legal evidence
+            today.
+          </li>
+          <li>
+            <strong>Checked twice.</strong> A second, separate verifier shares no code with the
+            first, and automated tests require the same verdict from both.
+          </li>
+        </ul>
+        <h2>What this page checks</h2>
         <ul>
           <li>
             <strong>Checked:</strong> both digests of the file, its place in the log, and the

@@ -31,21 +31,43 @@ header {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  align-items: baseline;
-  gap: 0 calc(3 * var(--unit));
+  align-items: center;
+  gap: var(--unit) calc(3 * var(--unit));
   margin-bottom: calc(3 * var(--unit));
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 calc(3 * var(--unit));
+}
+
+nav a {
+  padding: var(--unit) 0;
+  color: inherit;
+  text-underline-offset: 0.3em;
+  text-decoration-color: transparent;
+}
+
+nav a:hover {
+  text-decoration-color: currentcolor;
 }
 
 header p {
   margin: 0;
 }
 
-.brand {
-  font-size: 1.25rem;
-  font-weight: 700;
+.brand svg {
+  display: block;
+  height: 1.5rem;
+  fill: var(--deep);
 }
 
-.status,
+.lead {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
 .caption,
 #key-help {
   color: var(--slate);
@@ -93,7 +115,7 @@ canvas {
 }
 
 .demo .verdict {
-  min-height: 19rem;
+  min-height: 14rem;
 }
 
 .verdict p {
@@ -163,6 +185,149 @@ footer {
 .caption {
   grid-column: 1 / -1;
   margin: 0;
+}
+
+h3 {
+  margin: 0 0 calc(var(--unit) / 2);
+  font-size: 1.125rem;
+  line-height: 1.3;
+}
+
+.how,
+.quantum,
+.attempts {
+  margin-top: calc(11 * var(--unit));
+}
+
+.how > p,
+.columns p {
+  max-width: 42rem;
+}
+
+/* A chain: each step rests on the one before. */
+.how ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: calc(3 * var(--unit));
+  margin: calc(4 * var(--unit)) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.how li {
+  padding-top: calc(2 * var(--unit));
+  border-top: var(--unit) solid var(--blue);
+}
+
+.how li:last-child {
+  border-top-color: #e0a526;
+}
+
+.how li p {
+  margin: 0;
+}
+
+/* The night of the picture, from one edge of the window to the other. */
+.bitcoin {
+  margin: calc(11 * var(--unit)) calc(50% - 50vw) 0;
+  padding: calc(9 * var(--unit)) calc(50vw - 50%);
+  color: var(--ice);
+  background: var(--night);
+}
+
+.inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: calc(5 * var(--unit)) calc(8 * var(--unit));
+}
+
+.block dl {
+  margin: calc(2 * var(--unit)) 0;
+}
+
+.block dl div {
+  display: grid;
+  grid-template-columns: 8.5rem 1fr;
+}
+
+.block dt,
+.block .label,
+.block .small {
+  color: #a8cbe2;
+}
+
+.block dd {
+  margin: 0;
+}
+
+.block .label {
+  margin: calc(2 * var(--unit)) 0 calc(var(--unit) / 2);
+}
+
+.block .small {
+  margin-bottom: 0;
+  font-size: 0.9375rem;
+}
+
+.hash {
+  min-height: 3.2em;
+  margin: 0;
+  font-family: ui-monospace, "Cascadia Mono", "Ubuntu Mono", Menlo, monospace;
+  font-size: 1.125rem;
+  overflow-wrap: anywhere;
+}
+
+.hash strong {
+  color: #ffd678;
+}
+
+#block-note {
+  min-height: 3em;
+}
+
+.bitcoin button {
+  color: var(--night);
+  background: #ffd678;
+}
+
+.bitcoin button:hover:enabled {
+  background: var(--ice);
+}
+
+.bitcoin :focus-visible {
+  outline-color: #ffd678;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: 0 calc(6 * var(--unit));
+}
+
+table {
+  width: 100%;
+  margin-top: calc(3 * var(--unit));
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: calc(1.5 * var(--unit)) calc(3 * var(--unit)) calc(1.5 * var(--unit)) 0;
+  text-align: left;
+  vertical-align: top;
+}
+
+tbody tr {
+  border-top: 2px solid #c3d8e6;
+}
+
+thead th {
+  color: var(--slate);
+  font-weight: 400;
+}
+
+tbody th {
+  width: 38%;
 }
 
 .own {
@@ -238,6 +403,19 @@ button:disabled {
   margin-top: calc(9 * var(--unit));
 }
 
+html {
+  overflow-x: clip;
+}
+
+section[id],
+#check-title {
+  scroll-margin-top: calc(3 * var(--unit));
+}
+
+.limits h2:not(:first-child) {
+  margin-top: calc(6 * var(--unit));
+}
+
 .limits ul {
   padding: 0;
   list-style: none;
@@ -267,11 +445,35 @@ a {
 
 @media (max-width: 52rem) {
   .demo,
-  .own {
+  .own,
+  .inner {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .demo .verdict {
     min-height: 0;
+  }
+}
+
+@media (max-width: 40rem) {
+  table,
+  tbody,
+  tr,
+  tbody th,
+  td {
+    display: block;
+    width: auto;
+  }
+
+  thead {
+    display: none;
+  }
+
+  tbody th {
+    padding-bottom: 0;
+  }
+
+  td {
+    padding-top: calc(var(--unit) / 2);
   }
 }

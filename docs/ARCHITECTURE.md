@@ -273,6 +273,7 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
    - **Ancrages non vérifiés** : leur forme est contrôlée, et la page dit qu'elle ne les vérifie pas, en renvoyant au vérificateur autonome. C'est une exception à la règle qui veut qu'un ancrage ne soit jamais ignoré.
    - **Aucun envoi** : rien dans la page n'envoie les fichiers vérifiés, et ceux de la démo sont inclus dans son script. Une politique de sécurité (CSP) sert de filet : elle bloque les requêtes, images, cadres et formulaires, mais pas tout (navigation, WebRTC, script ou style du même site).
    - **Image de la démo** : BMP sans compression, où un pixel ne change que ses trois octets. Elle est scellée par un journal créé pour l'occasion, dont la clé privée a été supprimée ; sa preuve est publique, sel compris.
+   - **Contenu** : la page explique le scellement, la date Bitcoin, la signature post-quantique, les attaques possibles et ce qu'un sceau ne prouve pas. Le bloc Bitcoin affiché est celui de la preuve réelle du jalon 4 ; la page recalcule son hash, sans vérifier le chemin qui y mène. L'absence d'audit reste annoncée dès le premier écran.
    - **Confiance** : le visiteur fait confiance au site qui sert la page. Le vérificateur autonome reste la référence.
    - **Hébergement** : à choisir ; le dépôt reste privé.
 
