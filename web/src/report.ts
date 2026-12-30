@@ -34,8 +34,8 @@ export async function check(file: Blob, proof: Uint8Array, key: Uint8Array): Pro
     if (error instanceof FileMismatchError) {
       const { sealed, current } = error;
       const line = sameContent(sealed, current)
-        ? "The content matches both digests, but not the size written in the proof: that size was " +
-          "changed after the sealing."
+        ? "The content matches both digests, but not the size written in the proof, which the " +
+          "signature does not cover."
         : "This is not the file that was sealed: at least one byte is different.";
       return { verdict: "ALTERED", lines: [line], digests: { sealed, current } };
     }
