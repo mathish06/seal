@@ -57,6 +57,6 @@ nor an origin.
 - **Anchored proofs are refused for now**: the RFC 3161 and OpenTimestamps checks are not
   written yet. A field that cannot be checked is never ignored.
 - The file name in a proof is not authenticated.
-- Linux and macOS only; not tried on Windows.
+- Linux and macOS only, and macOS is not tried on a Mac: signed proofs are refused on Windows.
 - Not independently audited. It was written by the same hands as `seal`: it catches
   mistakes in the code, less so a mistake in reading the specification.

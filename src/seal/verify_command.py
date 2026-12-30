@@ -9,6 +9,7 @@ Exit codes are those of seal.cli: 0 valid, 1 altered or the log rewritten, 2 no 
 import hmac
 import re
 import sqlite3
+import unicodedata
 from pathlib import Path
 from typing import Annotated
 
@@ -167,7 +168,17 @@ def _report(
 def _quoted(name: str) -> str:
     """A file name as it can be shown: it is not authenticated, and blank padding would
     let it wrap into what looks like a line of the report."""
-    shown = "".join(f"\\u{ord(c):04x}" if c in _BLANKS else c for c in printable(name))
+    shown = ""
+    # A combining mark belongs after a letter or a digit. Anywhere else it may draw nothing
+    # and break up the spaces that would otherwise be escaped.
+    follows_text = False
+    for char in name:
+        mark = unicodedata.category(char).startswith("M")
+        if char in _BLANKS or (mark and not follows_text):
+            shown += f"\\u{ord(char):04x}"
+        else:
+            shown += printable(char)
+        follows_text = follows_text if mark else char.isalnum() and char not in _BLANKS
     return re.sub(" {2,}", lambda run: "\\x20" * len(run[0]), shown)
 
 

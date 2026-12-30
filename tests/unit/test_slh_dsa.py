@@ -148,6 +148,7 @@ def test_the_private_key_never_shows(key: SlhDsaSigner) -> None:
         assert key.public_key.log_id.hex() in text
 
 
+@pytest.mark.usefixtures("no_oqs_import")
 def test_missing_liboqs_is_reported_and_never_built(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -157,6 +158,31 @@ def test_missing_liboqs_is_reported_and_never_built(
 
     with pytest.raises(SignerError, match=r"install-liboqs\.sh"):
         slh_dsa._oqs.__wrapped__()  # the uncached check
+
+
+@pytest.mark.usefixtures("no_oqs_import")
+@pytest.mark.parametrize("value", ["", ".", "relative/path"])
+def test_liboqs_is_never_taken_from_the_current_folder(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """A library planted next to a file to verify would run, and could answer for seal."""
+    monkeypatch.setenv("OQS_INSTALL_PATH", value)
+
+    with pytest.raises(SignerError, match="OQS_INSTALL_PATH"):
+        slh_dsa._oqs.__wrapped__()
+
+
+@pytest.mark.usefixtures("no_oqs_import")
+def test_on_macos_a_library_of_the_current_folder_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """There, find_library looks for the bare file name in the current folder first."""
+    monkeypatch.delenv("OQS_INSTALL_PATH", raising=False)
+    monkeypatch.setattr(slh_dsa.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(slh_dsa.ctypes.util, "find_library", lambda _: "liboqs.dylib")
+
+    with pytest.raises(SignerError, match="current folder"):
+        slh_dsa._oqs.__wrapped__()
 
 
 @pytest.mark.parametrize(
