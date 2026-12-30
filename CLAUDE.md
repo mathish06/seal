@@ -52,6 +52,7 @@ src/seal/
   cli.py     # Typer : seal file ; verify_command.py : seal verify ; anchor_commands.py :
              # seal upgrade ; log_commands.py : seal log head | check | key ;
              # files.py : lecture des fichiers ; proof_files.py : écriture des preuves
+  remote.py  # client du serveur : seal file --server
   console.py # sorties terminal partagées (échappement, codes de sortie)
 verifier/    # vérificateur autonome, N'IMPORTE PAS le package seal
 web/         # page statique : hash côté navigateur + vérification
@@ -104,11 +105,10 @@ Dépendances entre modules : `core` ← `log` ← `api`/`cli` ; `signers` et `an
 
 ## Jalon en cours
 
-**Jalon 5 — API et vérificateur autonome** (terminé à la fusion de l'étape 4). Une PR par étape : 1. vérificateur (format, inclusion, signature) ; 2. vérificateur (ancrages) ; 3. API ; 4. client `seal file --server` et docs. Une issue GitHub par étape (#12 à #15).
-Choix du jalon (validés) : `docs/ARCHITECTURE.md` §7, jalon 5. `verifier/` n'importe jamais `seal`. Aucun appel réseau dans les tests.
-Fini quand : le vérificateur valide une preuve sans importer le package `seal`, et la CI est verte.
+**Aucun jalon ouvert.** Le prochain est le jalon 6 (page web de démo, `docs/ARCHITECTURE.md` §7) : proposer un plan et attendre ma validation avant de coder.
+`verifier/` n'importe jamais `seal`. Aucun appel réseau dans les tests.
 
-Jalon 1 (Core) : terminé, PR #1. Jalon 2 (Journal) : terminé, PR #2 et #3. Jalon 3 (Signatures) : terminé, PR #4 ; corrections de durabilité de la preuve et de `seal log check --key` ensuite. Jalon 4 (Ancrages) : terminé, PR #9 à #11 ; critère atteint le 2026-12-29 sur un vrai bloc Bitcoin. Les ancrages ne sont pas signés, et certains de leurs octets ne sont pas authentifiés : exceptions à la règle « un bit inversé fait échouer `verify` », fixées par des tests et signalées par la CLI. Choix de ces jalons : `docs/ARCHITECTURE.md` §7. L'étape « Publication » vient après le jalon 6 (`docs/ARCHITECTURE.md` §7).
+Jalon 1 (Core) : terminé, PR #1. Jalon 2 (Journal) : terminé, PR #2 et #3. Jalon 3 (Signatures) : terminé, PR #4 ; corrections de durabilité de la preuve et de `seal log check --key` ensuite. Jalon 4 (Ancrages) : terminé, PR #9 à #11 ; critère atteint le 2026-12-29 sur un vrai bloc Bitcoin. Les ancrages ne sont pas signés, et certains de leurs octets ne sont pas authentifiés : exceptions à la règle « un bit inversé fait échouer `verify` », fixées par des tests et signalées par la CLI. Jalon 5 (API et vérificateur autonome) : terminé, issues #12 à #15, PR #16 à #20 ; critère atteint : `scripts/check-verifier.sh` valide une preuve sans le package `seal`, en CI. Choix de ces jalons : `docs/ARCHITECTURE.md` §7. L'étape « Publication » vient après le jalon 6 (`docs/ARCHITECTURE.md` §7).
 
 ## Décisions ouvertes — ne pas trancher seul
 

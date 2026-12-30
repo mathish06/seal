@@ -56,7 +56,7 @@ class Subject:
     digests: FileDigests
 
     def __post_init__(self) -> None:
-        _check_filename(self.filename)
+        check_filename(self.filename)
         _check_length(self.salt, SALT_SIZE, "salt")
         _check_length(self.digests.sha256, DIGEST_SIZE, "sha256")
         _check_length(self.digests.blake3, DIGEST_SIZE, "blake3")
@@ -127,7 +127,7 @@ def _check_integer(value: int, name: str) -> None:
         raise InvalidProofError(f"{name} is out of range")
 
 
-def _check_filename(name: str) -> None:
+def check_filename(name: str) -> None:
     """Accept a bare file name only, so that no reader can mistake it for a path."""
     if not 1 <= len(name) <= MAX_FILENAME_LENGTH:
         raise InvalidProofError(f"filename must have 1 to {MAX_FILENAME_LENGTH} characters")

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """seal upgrade, and the anchoring that seal file --anchor asks for.
 
-These are the only commands that use the network. They send hashes derived from the tree
-head of a proof, never the file, its name or its salt.
+With seal file --server, these are the only commands that use the network. They send hashes
+derived from the tree head of a proof, never the file, its name or its salt.
 """
 
 from dataclasses import replace
