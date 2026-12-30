@@ -69,7 +69,7 @@ Dépendances entre modules : `core` ← `log` ← `api`/`cli` ; `signers` et `an
 - `uv run pytest tests/property` — tests par propriétés (hypothesis)
 - `uv run ruff check . && uv run ruff format --check .` — lint et format
 - `uv run mypy --strict src verifier` — typage
-- `npm ci && npm test`, dans `web/` — typage et tests de la page web
+- `npm ci && npm test && npm run test:browser`, dans `web/` — typage et tests de la page web (Chrome requis)
 - Une tâche n'est terminée que si ces cinq commandes passent.
 - `git config core.hooksPath .githooks` — active le hook pre-push (ruff, mypy, pytest, tests de `web/`), une fois par clone.
 
