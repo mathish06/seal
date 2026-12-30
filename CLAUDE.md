@@ -48,8 +48,9 @@ src/seal/
   signers/   # interface Signer (Protocol) + SLH-DSA ; Ed25519 seulement pour les tests
   anchors/   # interface Anchor (Protocol) + OpenTimestamps + RFC 3161
   api/       # FastAPI : POST /seal, GET /proof/{id}, GET /tree-head, GET /consistency
-  cli.py     # Typer : seal file | upgrade ; verify_command.py : seal verify ;
-             # log_commands.py : seal log head | check | key ; files.py : lecture des fichiers
+  cli.py     # Typer : seal file ; verify_command.py : seal verify ; anchor_commands.py :
+             # seal upgrade ; log_commands.py : seal log head | check | key ;
+             # files.py : lecture des fichiers ; proof_files.py : écriture des preuves
   console.py # sorties terminal partagées (échappement, codes de sortie)
 verifier/    # vérificateur autonome, N'IMPORTE PAS le package seal
 web/         # page statique : hash côté navigateur + vérification
@@ -65,7 +66,7 @@ Dépendances entre modules : `core` ← `log` ← `api`/`cli` ; `signers` et `an
 - `uv run pytest` — tests
 - `uv run pytest tests/property` — tests par propriétés (hypothesis)
 - `uv run ruff check . && uv run ruff format --check .` — lint et format
-- `uv run mypy --strict src` — typage
+- `uv run mypy --strict src verifier` — typage
 - Une tâche n'est terminée que si ces quatre commandes passent.
 - `git config core.hooksPath .githooks` — active le hook pre-push (ruff, mypy, pytest), une fois par clone.
 
@@ -102,16 +103,14 @@ Dépendances entre modules : `core` ← `log` ← `api`/`cli` ; `signers` et `an
 
 ## Jalon en cours
 
-**Jalon 4 — Ancrages (terminé à la fusion de l'étape 4)** : des tiers attestent que le hash racine existait à une date donnée, avec un jeton RFC 3161 (FreeTSA) et OpenTimestamps (Bitcoin). Une PR par étape : 1. format ; 2. RFC 3161 ; 3. OpenTimestamps ; 4. CLI (`seal file --anchor`, `seal upgrade`) et docs. Critère atteint le 2026-12-29 : une preuve réelle est passée de `pending` à `confirmed` (bloc Bitcoin 0000000000000000000157635c7e2093ed82c054c45ef5ddd875c5361ca9183e).
-Choix du jalon (validés) : `docs/ARCHITECTURE.md` §7, jalon 4. Aucun appel réseau dans les tests.
-Exceptions validées à la règle « un bit inversé fait échouer `verify` », fixées par des tests et signalées par la CLI : les ancrages ne sont pas signés (en retirer un passe inaperçu), et certains de leurs octets ne sont pas authentifiés (parties du jeton TSA, hauteur du bloc, contenu d'un ancrage `pending`).
-Fini quand : une preuve passe de `pending` à `confirmed` sur un vrai bloc Bitcoin, et la CI est verte.
+**Jalon 5 — API et vérificateur autonome** (terminé à la fusion de l'étape 4). Une PR par étape : 1. vérificateur (format, inclusion, signature) ; 2. vérificateur (ancrages) ; 3. API ; 4. client `seal file --server` et docs. Une issue GitHub par étape (#12 à #15).
+Choix du jalon (validés) : `docs/ARCHITECTURE.md` §7, jalon 5. `verifier/` n'importe jamais `seal`. Aucun appel réseau dans les tests.
+Fini quand : le vérificateur valide une preuve sans importer le package `seal`, et la CI est verte.
 
-Jalon 1 (Core) : terminé, PR #1. Jalon 2 (Journal) : terminé, PR #2 et #3. Jalon 3 (Signatures) : terminé, PR #4 ; corrections de durabilité de la preuve et de `seal log check --key` ensuite. Choix de ces jalons : `docs/ARCHITECTURE.md` §7. L'étape « Publication » vient après le jalon 6 (`docs/ARCHITECTURE.md` §7).
+Jalon 1 (Core) : terminé, PR #1. Jalon 2 (Journal) : terminé, PR #2 et #3. Jalon 3 (Signatures) : terminé, PR #4 ; corrections de durabilité de la preuve et de `seal log check --key` ensuite. Jalon 4 (Ancrages) : terminé, PR #9 à #11 ; critère atteint le 2026-12-29 sur un vrai bloc Bitcoin. Les ancrages ne sont pas signés, et certains de leurs octets ne sont pas authentifiés : exceptions à la règle « un bit inversé fait échouer `verify` », fixées par des tests et signalées par la CLI. Choix de ces jalons : `docs/ARCHITECTURE.md` §7. L'étape « Publication » vient après le jalon 6 (`docs/ARCHITECTURE.md` §7).
 
 ## Décisions ouvertes — ne pas trancher seul
 
 - Nom du projet (« Seal » provisoire).
-- Fréquence de publication des têtes de journal sur le serveur (jalon 5) ; le journal local publie une tête à chaque ajout.
-- Chiffrement de la clé SLH-DSA du serveur (jalon 5) ; le journal local garde un fichier `0600`.
-- Second vérificateur dans un autre langage (Go ou Rust).
+- Chiffrement de la clé SLH-DSA du serveur, avant toute mise en ligne ; au jalon 5, fichier `0600` comme le journal local.
+- Second vérificateur dans un autre langage (Go ou Rust) : pas au jalon 5.
