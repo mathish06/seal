@@ -137,19 +137,29 @@ def _check_liboqs(oqs: ModuleType) -> None:
 
 
 def _liboqs_candidates() -> list[str]:
-    """The files liboqs-python tries to load, in its own order (oqs._load_liboqs)."""
+    """The files liboqs-python tries to load, in its own order (oqs._load_liboqs).
+
+    An empty or relative install path, which liboqs-python would read from the current
+    folder, is refused: a library planted next to a file to verify would run.
+    """
     found = [ctypes.util.find_library(name) for name in ("liboqs", "oqs")]
     if "OQS_INSTALL_PATH" in os.environ:
         install = Path(os.environ["OQS_INSTALL_PATH"])
     else:
         install = Path.home() / "_oqs"
+    if not install.is_absolute():
+        raise SignerError("OQS_INSTALL_PATH and HOME must be absolute paths")
     system = platform.system()
+    # On macOS, find_library tries the bare name in the current folder first: a relative
+    # answer is such a file. On Linux it returns bare names that the system resolves.
+    if system == "Darwin" and any(path and not os.path.isabs(path) for path in found):
+        raise SignerError("a liboqs in the current folder is refused: run from another folder")
     if system == "Windows":
         files = [install / "bin" / name for name in ("oqs.dll", "liboqs.dll")]
     else:
         name = "liboqs.dylib" if system == "Darwin" else "liboqs.so"
         files = [install / folder / name for folder in ("lib", "lib64")]
-    return [path for path in found if path] + [str(path.absolute()) for path in files]
+    return [path for path in found if path] + [str(path) for path in files]
 
 
 def _loads(candidate: str) -> bool:

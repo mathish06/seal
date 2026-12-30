@@ -9,6 +9,7 @@ import hashlib
 import io
 import logging
 import os
+import platform
 from pathlib import Path
 from types import ModuleType
 
@@ -71,7 +72,11 @@ def _oqs() -> ModuleType:
 
 
 def _candidates() -> list[str]:
-    """Where liboqs-python looks for the library, on Linux and macOS."""
+    """Where liboqs-python looks for the library, on Linux and macOS, and nowhere else:
+    if a file it does not look for were enough, it would be imported and build liboqs."""
+    # liboqs-python looks for other files on Windows, which is not supported here.
+    if platform.system() == "Windows":
+        raise SetupError("signatures cannot be checked on Windows yet")
     found = [ctypes.util.find_library(name) for name in ("liboqs", "oqs")]
     # liboqs-python reads an empty or relative path as one under the current folder, which
     # may hold a library planted next to the files to check.
@@ -79,11 +84,12 @@ def _candidates() -> list[str]:
     install = Path.home() / "_oqs" if configured is None else Path(configured)
     if not install.is_absolute():
         raise SetupError("OQS_INSTALL_PATH and HOME must be absolute paths")
-    files = [
-        str((install / folder / name).absolute())
-        for folder in ("lib", "lib64")
-        for name in ("liboqs.so", "liboqs.dylib")
-    ]
+    # On macOS, find_library tries the bare name in the current folder first: a relative
+    # answer is such a file. On Linux it returns bare names that the system resolves.
+    if platform.system() == "Darwin" and any(p and not os.path.isabs(p) for p in found):
+        raise SetupError("a liboqs in the current folder is refused: run from another folder")
+    name = "liboqs.dylib" if platform.system() == "Darwin" else "liboqs.so"
+    files = [str(install / folder / name) for folder in ("lib", "lib64")]
     return [path for path in found if path] + files
 
 

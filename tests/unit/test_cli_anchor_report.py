@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from anchor_services import TOKEN, WAITING, Services, proof_of, run
 
+from seal import verify_command
 from seal.core.codec import decode_proof, encode_proof
 
 ARGUMENTS = {"none": (), "log": ("--log",), "unsigned": ("--allow-unsigned",)}
@@ -115,3 +116,17 @@ def test_a_file_name_cannot_pass_for_a_line_of_the_report(
     assert result.exit_code == 0, result.output
     assert padding not in result.output
     assert 'Not authenticated: filename "a\\' in result.output
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("a \u034fb", "a \\u034fb"),
+        ("a \u034f \ufe0f", "a \\u034f \\ufe0f"),
+        ("\u0301a", "\\u0301a"),
+        ("e\u0301t\u00e9", "e\u0301t\u00e9"),
+    ],
+)
+def test_marks_that_follow_a_blank_are_made_visible(name: str, shown: str) -> None:
+    """Such a mark draws nothing: it would break up the spaces that get escaped."""
+    assert verify_command._quoted(name) == shown

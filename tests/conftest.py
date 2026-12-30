@@ -2,7 +2,9 @@
 """Shared fixtures: a private log per test, one valid proof as a Proof and as JSON, and
 fast Ed25519 signers (see fake_keys) for the tests that do not need SLH-DSA itself."""
 
+import os
 import sqlite3
+import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,6 +22,11 @@ from seal.log.schema import SCHEMA
 
 SALT = bytes(range(32))
 CONTENT = b"hello world"
+
+# liboqs-python clones and builds liboqs, over the network and into ~/_oqs, when an import
+# finds no library. A failing test of the loading must not get that far: git is left unable
+# to fetch. Set here, before any test module is imported, for this process and its children.
+os.environ["GIT_ALLOW_PROTOCOL"] = "file"
 
 
 @pytest.fixture(autouse=True)
@@ -74,6 +81,12 @@ def document(proof: Proof) -> dict[str, Any]:
             },
         },
     }
+
+
+@pytest.fixture
+def no_oqs_import(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Importing oqs raises: a refusal that should come first fails the test instead."""
+    monkeypatch.setitem(sys.modules, "oqs", None)
 
 
 _GUARDS = (

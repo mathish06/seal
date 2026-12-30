@@ -183,11 +183,10 @@ def test_another_version_of_liboqs_is_refused(monkeypatch: pytest.MonkeyPatch) -
         sealverify.signature._oqs()
 
 
-@pytest.mark.usefixtures("fresh_liboqs")
+@pytest.mark.usefixtures("fresh_liboqs", "no_oqs_import")
 def test_without_the_library_oqs_is_never_imported(monkeypatch: pytest.MonkeyPatch) -> None:
     """Importing it would download and build liboqs."""
     monkeypatch.setattr(sealverify.signature, "_candidates", list)
-    monkeypatch.setitem(sys.modules, "oqs", None)  # an import would raise ImportError
 
     with pytest.raises(SetupError):
         sealverify.signature._oqs()
@@ -207,7 +206,7 @@ def test_an_import_that_exits_is_no_verdict(monkeypatch: pytest.MonkeyPatch) -> 
         sealverify.signature._oqs()
 
 
-@pytest.mark.usefixtures("fresh_liboqs")
+@pytest.mark.usefixtures("fresh_liboqs", "no_oqs_import")
 @pytest.mark.parametrize("value", ["", "relative/path", "."])
 def test_the_library_is_never_taken_from_the_current_folder(
     monkeypatch: pytest.MonkeyPatch, value: str
@@ -215,6 +214,39 @@ def test_the_library_is_never_taken_from_the_current_folder(
     monkeypatch.setenv("OQS_INSTALL_PATH", value)
 
     with pytest.raises(SetupError, match="OQS_INSTALL_PATH"):
+        sealverify.signature._oqs()
+
+
+@pytest.mark.parametrize(("system", "suffix"), [("Linux", ".so"), ("Darwin", ".dylib")])
+def test_only_the_file_liboqs_python_would_load_counts(
+    monkeypatch: pytest.MonkeyPatch, system: str, suffix: str
+) -> None:
+    """Were another file enough, oqs would be imported, find nothing and build liboqs."""
+    monkeypatch.setattr(sealverify.signature.platform, "system", lambda: system)
+    monkeypatch.setattr(sealverify.signature.ctypes.util, "find_library", lambda _: None)
+
+    assert {Path(path).suffix for path in sealverify.signature._candidates()} == {suffix}
+
+
+@pytest.mark.usefixtures("fresh_liboqs", "no_oqs_import")
+def test_windows_is_refused_before_any_import(monkeypatch: pytest.MonkeyPatch) -> None:
+    """liboqs-python looks for other files there: a pre-check of ours would mislead."""
+    monkeypatch.setattr(sealverify.signature.platform, "system", lambda: "Windows")
+
+    with pytest.raises(SetupError, match="Windows"):
+        sealverify.signature._oqs()
+
+
+@pytest.mark.usefixtures("fresh_liboqs", "no_oqs_import")
+def test_on_macos_a_library_of_the_current_folder_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """There, find_library looks for the bare file name in the current folder first."""
+    monkeypatch.delenv("OQS_INSTALL_PATH", raising=False)
+    monkeypatch.setattr(sealverify.signature.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(sealverify.signature.ctypes.util, "find_library", lambda _: "liboqs.dylib")
+
+    with pytest.raises(SetupError, match="current folder"):
         sealverify.signature._oqs()
 
 
