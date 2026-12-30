@@ -49,8 +49,8 @@ Un **vérificateur autonome** prend le fichier, la preuve et les données publiq
 **Flux de scellement**
 1. Le client génère un sel et calcule les deux empreintes.
 2. L'API ajoute la feuille au journal et renvoie la preuve d'inclusion.
-3. À chaque lot, le journal publie une tête signée SLH-DSA.
-4. Le hash racine de cette tête part vers OpenTimestamps et le TSA ; `seal upgrade` complète la preuve une fois le bloc Bitcoin miné.
+3. À chaque dépôt, le journal publie une tête signée SLH-DSA.
+4. Le client envoie le hash racine de cette tête à OpenTimestamps et au TSA (`seal upgrade`), puis complète la preuve une fois le bloc Bitcoin miné. Le serveur n'ancre pas.
 
 **Flux de vérification**
 1. Recalculer les empreintes avec le sel de la preuve.
@@ -130,6 +130,22 @@ Valeurs acceptées en version 1 (toute autre valeur rend la preuve invalide) :
   - `ots` et `token` : base64 standard avec remplissage, dans sa seule écriture canonique, 1 octet à 16 Kio une fois décodés.
 - **Taille du fichier de preuve** : 256 Kio maximum.
 
+Refus au décodage : un fichier de preuve est une entrée non fiable, et rien de ce que deux lecteurs pourraient comprendre différemment n'est accepté. JSON en UTF-8 sans BOM ; aucune clé en double ; aucun champ inconnu ni manquant ; ni `NaN` ni `Infinity`. `format` et `version` sont lus avant tout autre champ. La mise en page et l'ordre des clés sont libres.
+
+**Fichier de clé publique** (`seal log key`), 4 Kio maximum, mêmes refus :
+
+```json
+{
+  "format": "seal-public-key",
+  "version": 1,
+  "alg": "slh-dsa-sha2-128s",
+  "public_key": "<32 octets hex>",
+  "log_id": "<SHA-256(alg ‖ 0x00 ‖ clé publique), hex>"
+}
+```
+
+Un `log_id` qui ne correspond pas à la clé rend le fichier invalide.
+
 ## 6. Structure du repo et stack
 
 ```
@@ -147,7 +163,7 @@ seal/
 │   ├── anchor_commands.py # seal upgrade, et l'ancrage de seal file --anchor
 │   ├── proof_files.py # lecture, création et remplacement atomiques des preuves
 │   └── cli.py         # seal file, et assemble les commandes
-├── verifier/          # vérificateur autonome, sans dépendance au package
+├── verifier/          # vérificateur autonome (verify.py + sealverify/), sans dépendance au package
 ├── web/               # page statique : hash côté navigateur + vérification
 ├── tests/
 │   ├── unit/
@@ -231,6 +247,15 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
 
 5. **API + vérificateur autonome**.
    Fini quand : le vérificateur valide une preuve sans importer le package `seal`.
+
+   Décisions prises pour ce jalon :
+   - **Vérificateur** : en Python, dans `verifier/` (Apache-2.0), écrit à partir de ce document sans partager de code avec `seal`. Lancé par `uv run --script`, avec ses dépendances verrouillées ; la CI le fait dans un environnement où `seal` est absent (`scripts/check-verifier.sh`), et un test différentiel exige le même verdict que `seal` sur des documents abîmés. Il ne lit pas de journal : une preuve non signée d'un journal de plus d'une entrée est refusée. Un second vérificateur dans un autre langage n'est pas prévu pour l'instant.
+   - **Le client n'envoie que `leaf_hash`** : le serveur ne voit ni le sel, ni les empreintes, ni le nom du fichier. La preuve complète est assemblée par le client ; `GET /proof/{id}` ne rend que sa partie journal.
+   - **Une tête signée à chaque dépôt**, comme le journal local : la preuve est complète tout de suite. Une signature prend environ un tiers de seconde, soit moins de 3 dépôts par seconde ; le regroupement par lot reste possible plus tard.
+   - **Le serveur n'ancre pas** : le client le fait avec `seal upgrade`, ce qui remplace l'étape 4 d'origine du flux de scellement (§3).
+   - **Clé privée du serveur** : fichier `0600` non chiffré, comme le journal local. Qui le lit peut signer pour le journal : à revoir avant toute mise en ligne.
+   - **Client** : `seal file --server URL --key log.pub`, qui vérifie la réponse du serveur avant d'écrire la preuve.
+   - **Dépendances** : `fastapi` et `uvicorn` dans l'option `seal[server]` ; `httpx` pour les tests.
 6. **Page web de démo** : hash côté navigateur, GIF de la démo web ajouté au README.
    Fini quand : la démo « un pixel modifié → ALTÉRÉ » tourne en ligne.
 
@@ -251,8 +276,8 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
 ## 8. Décisions ouvertes
 
 - [ ] Nom du projet (« Seal » provisoire, probablement déjà pris sur PyPI et GitHub : à vérifier).
-- [ ] Fréquence de publication des têtes de journal sur le serveur (jalon 5) : par lot toutes les N minutes, ou à chaque dépôt comme le journal local.
+- [x] Fréquence de publication des têtes de journal sur le serveur (jalon 5) : à chaque dépôt, comme le journal local.
 - [ ] Hash côté navigateur : SHA-256 via WebCrypto, BLAKE3 via WASM ; vérifier la taille du bundle.
 - [x] Gestion de la clé SLH-DSA du journal local (jalon 3) : fichier `0600` non chiffré à côté du journal ; une clé = un journal, pas de rotation dans le format.
-- [ ] Chiffrement de la clé SLH-DSA du serveur (jalon 5).
+- [ ] Chiffrement de la clé SLH-DSA du serveur : non chiffrée au jalon 5, à revoir avant toute mise en ligne.
 - [ ] Langage du vérificateur autonome : Python seul, ou un second en Go ou Rust.

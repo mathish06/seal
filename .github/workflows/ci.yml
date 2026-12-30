@@ -35,8 +35,10 @@ jobs:
       - run: scripts/install-liboqs.sh
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run mypy --strict src
+      - run: uv run mypy --strict src verifier
       - run: uv run pytest
+      # The standalone verifier, with its own dependencies and without the seal package.
+      - run: scripts/check-verifier.sh
 
   security:
     runs-on: ubuntu-latest
@@ -49,6 +51,6 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
       - run: uv sync --locked
-      - run: uv run bandit -r src
+      - run: uv run bandit -r src verifier
       # --error makes findings fail the job; without it semgrep exits 0.
-      - run: uvx --python 3.12 --exclude-newer "${SEMGREP_EXCLUDE_NEWER}" "semgrep@${SEMGREP_VERSION}" scan --config p/python --error --metrics=off src
+      - run: uvx --python 3.12 --exclude-newer "${SEMGREP_EXCLUDE_NEWER}" "semgrep@${SEMGREP_VERSION}" scan --config p/python --error --metrics=off src verifier

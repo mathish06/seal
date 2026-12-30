@@ -46,6 +46,8 @@ dev = [
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+# sealverify is first party: the standalone verifier, in verifier/.
+src = [".", "src", "verifier"]
 
 [tool.ruff.lint]
 select = [
@@ -78,7 +80,8 @@ max-statements = 40
 [tool.mypy]
 strict = true
 python_version = "3.12"
-files = ["src", "tests"]
+files = ["src", "tests", "verifier"]
+mypy_path = "verifier"
 
 # liboqs-python and opentimestamps ship no type information: seal.signers.slh_dsa and
 # seal.anchors.opentimestamps convert what they return to precise types.
@@ -89,7 +92,8 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-config", "--strict-markers", "--import-mode=importlib"]
-# Test helpers that are not fixtures (fake_keys) are imported from there.
-pythonpath = ["tests"]
+# Test helpers that are not fixtures (fake_keys) are imported from there, and sealverify
+# from verifier/, which is not part of the seal distribution.
+pythonpath = ["tests", "verifier"]
 xfail_strict = true
 filterwarnings = ["error"]
