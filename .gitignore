@@ -20,8 +20,9 @@ keys/
 # Proofs hold the salt of the sealed file
 *.seal.json
 
-# Local settings
-.claude/settings.local.json
+# Local instructions and settings of the coding assistant
+CLAUDE.md
+.claude/
 
 # JavaScript
 node_modules/
