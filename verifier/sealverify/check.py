@@ -8,10 +8,16 @@ only a tree holding this single file is accepted, and only when asked for.
 
 import hmac
 
+from cryptography.x509 import load_pem_x509_certificates
+
+from sealverify import freetsa
+from sealverify.anchors import AnchorDate
+from sealverify.bitcoin import check_opentimestamps
 from sealverify.errors import FileMismatchError, InvalidProofError
 from sealverify.files import Digests
 from sealverify.merkle import leaf_hash, verify_inclusion
-from sealverify.proof import Proof
+from sealverify.proof import OtsAnchor, Proof, TsaAnchor
+from sealverify.rfc3161 import check_token
 from sealverify.signature import head_message, log_id, verify_signature
 
 _UNSIGNED = (
@@ -20,8 +26,9 @@ _UNSIGNED = (
 )
 
 
-def check_proof(proof: Proof, key: bytes | None, *, allow_unsigned: bool) -> None:
-    """Raise unless the proof holds by itself, with the key of its log if it is signed."""
+def check_proof(proof: Proof, key: bytes | None, *, allow_unsigned: bool) -> tuple[AnchorDate, ...]:
+    """Raise unless the proof holds by itself, with the key of its log if it is signed.
+    Return what its anchors say, all of which must hold."""
     _check_head(proof, key, allow_unsigned=allow_unsigned)
     subject = proof.subject
     if not hmac.compare_digest(leaf_hash(subject.sha256 + subject.blake3), proof.leaf_hash):
@@ -33,6 +40,16 @@ def check_proof(proof: Proof, key: bytes | None, *, allow_unsigned: bool) -> Non
         proof.inclusion_path,
         proof.head.root_hash,
     )
+    return tuple(check_anchor(anchor, proof.head.root_hash) for anchor in proof.anchors)
+
+
+def check_anchor(anchor: OtsAnchor | TsaAnchor, root_hash: bytes) -> AnchorDate:
+    if isinstance(anchor, OtsAnchor):
+        return check_opentimestamps(anchor, root_hash)
+    if anchor.tsa != freetsa.NAME:
+        raise InvalidProofError("no trusted root for the time-stamping authority of this anchor")
+    roots = load_pem_x509_certificates(freetsa.ROOT_PEM)
+    return AnchorDate(time=check_token(anchor.token, root_hash, roots), authority=freetsa.NAME)
 
 
 def _check_head(proof: Proof, key: bytes | None, *, allow_unsigned: bool) -> None:

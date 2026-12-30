@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """seal and the standalone verifier share no code: on any input, both must agree."""
 
+import base64
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -9,14 +10,23 @@ from typing import Any
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
-from verifier_tools import signed_proof
+from verifier_tools import key_file, load, signed_proof
 
+from seal.anchors.bitcoin import MAX_TARGET, MIN_TIME, check_block_header
+from seal.anchors.providers import Anchors
 from seal.core.codec import decode_proof, decode_public_key, encode_proof, encode_public_key
 from seal.core.digests import hash_chunks
-from seal.core.errors import FileMismatchError, InvalidProofError, UnsupportedVersionError
+from seal.core.errors import (
+    FileMismatchError,
+    InvalidProofError,
+    SealError,
+    UnsupportedVersionError,
+)
 from seal.core.merkle import inclusion_path, leaf_hash, merkle_root, verify_inclusion
 from seal.core.sealing import seal_digests, verify_proof
 from seal.signers.slh_dsa import SlhDsaSigner, trusted
+from sealverify import bitcoin as verifier_bitcoin
+from sealverify.bitcoin import _read_header
 from sealverify.check import check_file, check_proof
 from sealverify.errors import FileMismatchError as VerifierMismatch
 from sealverify.errors import InvalidProofError as VerifierInvalid
@@ -226,3 +236,100 @@ def test_both_agree_on_inclusion(
     assert accepts(lambda: verifier_inclusion(*claim), VerifierInvalid) == ours
     if not (index_change or size_change) and path_change == "keep":
         assert ours
+
+
+REAL = load("anchored_proof.json")
+REAL_CONTENT = bytes.fromhex(REAL["content"])
+REAL_KEY = decode_public_key(key_file(REAL["public_key"]))
+REAL_PROOF = REAL["proof"].encode()
+
+
+def real_verdicts(raw: bytes) -> tuple[str, str]:
+    """What each says of a variant of the real anchored proof: (seal, verifier)."""
+    try:
+        proof = decode_proof(raw)
+        digests = hash_chunks(proof.subject.salt, [REAL_CONTENT])
+        verify_proof(proof, digests, trusted_key=trusted(REAL_KEY), anchor_verifier=Anchors())
+        of_seal = "valid"
+    except UnsupportedVersionError:
+        of_seal = "unsupported"
+    except FileMismatchError:
+        of_seal = "mismatch"
+    except SealError:
+        of_seal = "invalid"
+    try:
+        ours = parse_proof(raw)
+        check_proof(ours, REAL_KEY.key, allow_unsigned=False)
+        found = hash_chunks(ours.subject.salt, [REAL_CONTENT])
+        check_file(ours, Digests(found.sha256, found.blake3, found.size))
+        of_verifier = "valid"
+    except VerifierUnsupported:
+        of_verifier = "unsupported"
+    except VerifierMismatch:
+        of_verifier = "mismatch"
+    except VerifierInvalid:
+        of_verifier = "invalid"
+    return of_seal, of_verifier
+
+
+def test_both_accept_the_real_anchored_proof() -> None:
+    assert real_verdicts(REAL_PROOF) == ("valid", "valid")
+
+
+@settings(max_examples=200, deadline=None)
+@given(data=st.data())
+def test_both_agree_on_a_damaged_anchored_proof(data: st.DataObject) -> None:
+    of_seal, of_verifier = real_verdicts(damaged(REAL_PROOF, data))
+
+    assert of_verifier == of_seal
+
+
+@settings(max_examples=300, deadline=None)
+@given(data=st.data(), bit=st.integers(min_value=0, max_value=7))
+def test_both_agree_on_damaged_anchor_bytes(data: st.DataObject, bit: int) -> None:
+    document = json.loads(REAL_PROOF)
+    anchor, field = data.draw(st.sampled_from([(0, "ots"), (1, "token")]))
+    raw = bytearray(base64.b64decode(document["anchors"][anchor][field]))
+    raw[data.draw(st.integers(min_value=0, max_value=len(raw) - 1))] ^= 1 << bit
+    document["anchors"][anchor][field] = base64.b64encode(bytes(raw)).decode("ascii")
+
+    of_seal, of_verifier = real_verdicts(json.dumps(document).encode())
+
+    assert of_verifier == of_seal
+
+
+REAL_HEADER = bytes.fromhex(json.loads(REAL_PROOF)["anchors"][0]["block_header"])
+
+
+def header_verdict(check: Callable[[], object], error: type[Exception]) -> str:
+    """Which of the three rules refused the header, or none: both messages name it."""
+    try:
+        check()
+    except error as refusal:
+        rules = ("below the minimum", "proof of work", "dated before")
+        return next(rule for rule in rules if rule in str(refusal))
+    return "accepted"
+
+
+@settings(max_examples=2000)
+@given(
+    bits=st.integers(min_value=0, max_value=2**32 - 1)
+    | st.sampled_from([0x17030000, 0x1703A30C, 0x207FFFFF, 0x17800001, 0x01003456]),
+    time=st.integers(min_value=0, max_value=2**32 - 1),
+    keep_time=st.booleans(),
+)
+def test_both_agree_on_a_block_header(bits: int, time: int, keep_time: bool) -> None:
+    changed = REAL_HEADER[68:72] if keep_time else time.to_bytes(4, "little")
+    header = REAL_HEADER[:68] + changed + bits.to_bytes(4, "little") + REAL_HEADER[76:]
+
+    of_seal = header_verdict(lambda: check_block_header(header), SealError)
+
+    ours = header_verdict(lambda: _read_header(header), VerifierInvalid)
+    assert ours == of_seal
+
+
+def test_both_use_the_same_thresholds() -> None:
+    """No damaged header reaches the date rule, its proof of work breaks first: the values
+    themselves are compared, and the floor with the one the architecture states."""
+    assert verifier_bitcoin._MAX_TARGET == MAX_TARGET == (0xFFFF << 208) // (5 * 10**13)
+    assert verifier_bitcoin._MIN_TIME == MIN_TIME == datetime(2023, 1, 1, tzinfo=UTC)

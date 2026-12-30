@@ -250,6 +250,7 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
 
    Décisions prises pour ce jalon :
    - **Vérificateur** : en Python, dans `verifier/` (Apache-2.0), écrit à partir de ce document sans partager de code avec `seal`. Lancé par `uv run --script`, avec ses dépendances verrouillées ; la CI le fait dans un environnement où `seal` est absent (`scripts/check-verifier.sh`), et un test différentiel exige le même verdict que `seal` sur des documents abîmés. Il ne lit pas de journal : une preuve non signée d'un journal de plus d'une entrée est refusée. Un second vérificateur dans un autre langage n'est pas prévu pour l'instant.
+   - **Ancrages** : mêmes règles que `seal verify`, avec les mêmes bibliothèques (`rfc3161-client`, `opentimestamps`) et sa propre copie du certificat racine de FreeTSA. La preuve ancrée réelle du jalon 4 est figée dans `tests/vectors/anchored_proof.json`.
    - **Le client n'envoie que `leaf_hash`** : le serveur ne voit ni le sel, ni les empreintes, ni le nom du fichier. La preuve complète est assemblée par le client ; `GET /proof/{id}` ne rend que sa partie journal.
    - **Une tête signée à chaque dépôt**, comme le journal local : la preuve est complète tout de suite. Une signature prend environ un tiers de seconde, soit moins de 3 dépôts par seconde ; le regroupement par lot reste possible plus tard.
    - **Le serveur n'ancre pas** : le client le fait avec `seal upgrade`, ce qui remplace l'étape 4 d'origine du flux de scellement (§3).

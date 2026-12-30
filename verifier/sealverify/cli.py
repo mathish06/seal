@@ -74,9 +74,9 @@ def _verify(arguments: argparse.Namespace) -> list[str]:
     key = None
     if arguments.key is not None:
         key = parse_public_key(read_bounded(arguments.key, MAX_PUBLIC_KEY_SIZE))
-    check_proof(proof, key, allow_unsigned=arguments.allow_unsigned)
+    dates = check_proof(proof, key, allow_unsigned=arguments.allow_unsigned)
     check_file(proof, hash_file(path, proof.subject.salt))
-    return report.lines(proof)
+    return report.lines(proof, dates)
 
 
 def _fail(message: str, code: int) -> int:
