@@ -35,8 +35,8 @@ export function startBlock(): void {
     byId("block-strip", HTMLElement).replaceChildren(strip(header));
     byId("block-hash", HTMLElement).replaceChildren(mark, hash.slice(zeros.length));
     byId("block-note", HTMLElement).textContent = tampered
-      ? "One bit of the block is different. The zeros are gone, and Bitcoin rejects it."
-      : `The hash starts with ${zeros.length} zeros: this is the block that Bitcoin accepted.`;
+      ? "One bit of the block is different. The zeros are gone, so Bitcoin would refuse this block."
+      : `The hash starts with ${zeros.length} zeros: finding it took an enormous amount of computation.`;
     button.textContent = tampered ? "Put the real block back" : "Change one bit of the block";
   };
   button.addEventListener("click", () => {

@@ -16,7 +16,8 @@ Node.js 24 is used in CI. To look at the page: `python3 -m http.server -d dist`.
 Around the demo, the page explains how a file is sealed, what the Bitcoin date and the
 post-quantum signature bring, what someone could try, and what a seal does not prove. It
 hashes the header of the Bitcoin block that dates the real proof of
-`tests/vectors/anchored_proof.json`, and a test keeps the two in step.
+`tests/vectors/anchored_proof.json`, and a test compares its header, height and dates with that
+proof.
 
 ## What it checks
 

@@ -295,7 +295,7 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
 
 - [ ] Nom du projet (« Seal » provisoire, probablement déjà pris sur PyPI et GitHub : à vérifier).
 - [x] Fréquence de publication des têtes de journal sur le serveur (jalon 5) : à chaque dépôt, comme le journal local.
-- [x] Hash côté navigateur (jalon 6) : SHA-256 et BLAKE3 par `@noble/hashes`, en JavaScript sans WASM ; 13 Ko compressés avec la vérification de signature, 31 Ko avec toute la page et l'image.
+- [x] Hash côté navigateur (jalon 6) : SHA-256 et BLAKE3 par `@noble/hashes`, en JavaScript sans WASM ; 13 Ko compressés avec la vérification de signature, 32 Ko avec toute la page et l'image.
 - [x] Gestion de la clé SLH-DSA du journal local (jalon 3) : fichier `0600` non chiffré à côté du journal ; une clé = un journal, pas de rotation dans le format.
 - [ ] Chiffrement de la clé SLH-DSA du serveur : non chiffrée au jalon 5, à revoir avant toute mise en ligne.
 - [ ] Langage du vérificateur autonome : Python seul, ou un second en Go ou Rust.

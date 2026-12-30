@@ -47,10 +47,26 @@ test("one changed bit of the Bitcoin block takes its zeros away", async ({ page 
   await expect(hash).toHaveText(real);
   await page.getByRole("button", { name: "Change one bit of the block" }).click();
   await expect(hash).not.toHaveText(/^000/);
-  await expect(page.locator("#block-note")).toContainText("Bitcoin rejects it");
+  await expect(page.locator("#block-note")).toContainText("Bitcoin would refuse");
   await page.getByRole("button", { name: "Put the real block back" }).click();
   await expect(hash).toHaveText(real);
 });
+
+test("the digests, the block and the name are drawn", async ({ page }) => {
+  for (const id of ["sha256-sealed", "sha256-current", "blake3-sealed", "blake3-current"]) {
+    await expect(page.locator(`#${id} rect`)).toHaveCount(32);
+  }
+  await expect(page.locator("#block-strip rect")).toHaveCount(80);
+  await expect(page.locator("#brand svg")).toBeVisible();
+});
+
+for (const [width, height] of [[1280, 720], [1366, 768], [360, 740]]) {
+  test(`the missing audit is announced on the first screen, ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator("#notice")).toContainText("not independently audited");
+    await expect(page.locator("#notice")).toBeInViewport({ ratio: 1 });
+  });
+}
 
 test("the check button keeps the keyboard focus", async ({ page }) => {
   await page.locator("#file").setInputFiles(demo("picture.bmp"));

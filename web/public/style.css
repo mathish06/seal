@@ -68,6 +68,12 @@ header p {
   font-size: 1.125rem;
 }
 
+.notice {
+  margin: 0;
+  padding-left: calc(1.5 * var(--unit));
+  border-left: 4px solid var(--buoy);
+}
+
 .caption,
 #key-help {
   color: var(--slate);
@@ -247,7 +253,7 @@ h3 {
 
 .block dl div {
   display: grid;
-  grid-template-columns: 8.5rem 1fr;
+  grid-template-columns: 11.5rem 1fr;
 }
 
 .block dt,
