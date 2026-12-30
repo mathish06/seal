@@ -42,7 +42,7 @@ for commit in $(printf '%s\n' "${commits[@]}" | sort -u); do
         run uv sync --locked --quiet
         run uv run ruff check .
         run uv run ruff format --check .
-        run uv run mypy --strict src
+        run uv run mypy --strict src verifier
         run uv run pytest --quiet
     )
 done
