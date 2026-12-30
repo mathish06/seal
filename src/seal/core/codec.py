@@ -136,7 +136,7 @@ def decode_proof(raw: bytes) -> Proof:
     check_fields(document, "proof", {"format", "version", "subject", "log"}, {"anchors"})
     return Proof(
         subject=_subject(document["subject"]),
-        log=_log_entry(document["log"]),
+        log=decode_log_entry(document["log"]),
         anchors=_anchors(document["anchors"]) if "anchors" in document else (),
     )
 
@@ -194,7 +194,8 @@ def _subject(value: object) -> Subject:
     )
 
 
-def _log_entry(value: object) -> LogEntry:
+def decode_log_entry(value: object) -> LogEntry:
+    """Read the "log" object of a proof, or of the answer of a log server."""
     log = read_object(value, "log")
     required = {"leaf_index", "leaf_hash", "inclusion_path", "tree_head"}
     check_fields(log, "log", required, optional={"log_id"})

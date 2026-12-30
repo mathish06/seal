@@ -18,7 +18,7 @@ Prove that an exact file existed at a given time and has not changed since, with
 ---
 
 > [!WARNING]
-> **Pre-release, not yet independently audited.** Milestones 1 to 4 of 6 are complete. The only time-stamping authority is FreeTSA, a free service meant for development. Do not rely on Seal for legal or regulatory evidence yet. "Seal" is a working name.
+> **Pre-release, not yet independently audited.** Milestones 1 to 5 of 6 are complete. The log server has no authentication and is not meant to be put online as it is. The only time-stamping authority is FreeTSA, a free service meant for development. Do not rely on Seal for legal or regulatory evidence yet. "Seal" is a working name.
 
 ## Why Seal
 
@@ -27,6 +27,7 @@ Seal issues a self-contained proof (`.seal.json`) for any file. Anyone holding t
 - **Confidential.** Only salted digests leave your machine, never the file. As long as the proof, which holds the salt, stays private, the digests do not reveal the content, even of short or guessable files.
 - **Tamper-evident.** Every seal goes into an append-only Merkle log, as in [Certificate Transparency](https://certificate.transparency.dev/). Checked against a tree head and a public key kept elsewhere, any rewriting, reordering or removal of past entries is detectable.
 - **Post-quantum.** Tree heads are signed with SLH-DSA (NIST FIPS 205), a signature scheme whose security rests only on hash functions. Proofs issued today are built to remain unforgeable once quantum computers can break RSA and elliptic curves.
+- **Checked by a second implementation.** The [standalone verifier](verifier/README.md) (Apache-2.0) shares no code with the `seal` package.
 - **Independently dated, on request.** A tree head can be time-stamped by an RFC 3161 authority and committed to Bitcoin through [OpenTimestamps](https://opentimestamps.org/), so that the date no longer rests on the word of the log's owner. Both anchors are checked offline.
 - **Crash-safe.** Each step is atomic: a proof file, a log entry with its signed tree head, and a key file are each written completely or not at all. See [Atomicity and crash safety](#atomicity-and-crash-safety) for the exact guarantees and their limits.
 - **Standards-based.** RFC 9162 (Merkle trees and proofs), FIPS 205 (signatures), RFC 8785 (canonical JSON). No custom cryptographic primitive.
@@ -78,7 +79,7 @@ $ echo "x" >> contract.pdf && uv run seal verify contract.pdf --key log.pub
 ALTERED: the file does not match the proof
 ```
 
-To have third parties date a proof, ask for anchors. This is the only time Seal uses the network:
+To have third parties date a proof, ask for anchors. This uses the network:
 
 ```console
 $ uv run seal file design.pdf --anchor
@@ -93,6 +94,34 @@ Time-stamped by freetsa.org: this tree head existed by 2026-12-29T15:15:56Z.
 ```
 
 `seal verify` then checks both anchors offline and prints the same lines.
+
+Recipients can also check a proof with the [standalone verifier](verifier/README.md), a separate implementation. Run it from this repository, not from the folder you received:
+
+```bash
+uv run --no-config --locked --script verifier/verify.py /path/to/contract.pdf --key log.pub
+```
+
+### Seal in the log of a server
+
+A server keeps one log for several people. It only receives a salted hash: never the file, its name, its digests or the salt.
+
+```console
+$ uv sync --locked --extra server
+$ uv run seal serve --log server.db
+Log: server.db
+Give its public key to your clients: seal log key --log server.db
+```
+
+Clients need that public key, obtained from someone they trust, before they seal:
+
+```console
+$ uv run seal file contract.pdf --server http://127.0.0.1:8000 --key server.pub
+The server dated this seal 2026-12-30T14:40:19Z.
+Sealed as entry 0 of the log. Keep this proof with the file:
+contract.pdf.seal.json
+```
+
+The answer of the server is verified in full, signature included, before the proof is written. The date is the server's word: add `--anchor`, or run `seal upgrade` later, to have third parties date it. The server listens on `127.0.0.1` unless told otherwise, and has neither authentication nor TLS.
 
 > [!IMPORTANT]
 > **Keep the proof file, and keep it private.** It holds the salt. Without the salt, the file can never be verified again. With it, anyone can test guesses against the digests. Seal creates proofs readable by their owner only (`0600`) and does not overwrite an existing one. On a Windows drive mounted in WSL (`/mnt/c/...`), Linux permissions do not apply: there, only the Windows permissions of the folder protect the proof.
@@ -208,7 +237,9 @@ Process crashes are tested: the suite kills a process in the middle of an append
 Proofs, public keys, key files and even log files are treated as untrusted input:
 
 - **Strict proof parser.** Unknown or duplicate keys are rejected, and so is `null` used in place of a field. Hashes, keys and signatures must be lowercase hex of the exact size of their field. Integers must be whole numbers from 0 to 2^53 − 1, without fraction, exponent or `-0`. File names must be non-empty, at most 255 characters, and free of path separators and NUL. Timestamps must be UTC with whole seconds. An inclusion path may hold at most 64 elements, and a proof file may be at most 256 KiB. Anchors must be in a fixed order, one of each type at most, and their contents must be canonical base64 of 1 byte to 16 KiB. `seal verify` checks every anchor present, and refuses the whole proof if one does not hold. The format name and version are checked before any other field, and an unknown version is refused.
-- **Untrusted servers.** Requests go over https only, follow no redirect, and read bounded answers. A calendar address read from a proof is contacted only if it is in a fixed list, and the address of the time-stamping authority never comes from a proof. An answer is checked before it is kept: a token must verify against the pinned root; a block header must carry a proof of work of difficulty 5×10¹³ at least, be dated 2023 or later, have 6 confirmations and be given identically by two explorers. One calendar cannot spoil an anchor for the others. The duration of a request is not strictly bounded: a hostile server can hold the command with slow headers, and you then interrupt it.
+- **Untrusted anchor servers.** Requests go over https only, follow no redirect, and read bounded answers. A calendar address read from a proof is contacted only if it is in a fixed list, and the address of the time-stamping authority never comes from a proof. An answer is checked before it is kept: a token must verify against the pinned root; a block header must carry a proof of work of difficulty 5×10¹³ at least, be dated 2023 or later, have 6 confirmations and be given identically by two explorers. One calendar cannot spoil an anchor for the others. The duration of a request is not strictly bounded: a hostile server can hold the command with slow headers, and you then interrupt it.
+- **Untrusted log server.** `seal file --server` checks the answer against the public key you give, as `seal verify` would: another key, another file, a changed date or a broken path gives no proof. It uses https only, except towards this computer, where plain http is accepted and then bypasses any proxy; it follows no redirect and reads 64 KiB at most.
+- **Untrusted clients.** The server accepts a body of 1 KiB at most, as JSON, holding one leaf hash and nothing else, and parses it as strictly as a proof. Error answers are generic and repeat nothing of the request, and an unexpected error is logged by its type only. While it listens on a loopback address, it refuses requests whose `Host` does not name this computer, so that a web site cannot use it by pointing its own name there (DNS rebinding). FastAPI's documentation pages and telemetry are disabled.
 - **Hostile log files.** Before SQLite opens a log, Seal checks the files next to it: journals, WAL files, links. A journal that names another file to delete is refused, and so is a log switched to WAL mode. Schema size, value size and the work SQLite may perform are bounded, to stop a crafted database from exhausting memory or running forever. Known limits: a file swapped in between the check and the opening is not caught; a journal that is a hard link to another file is not detected; a file of yours named `<log>-journal` whose first 28 bytes are zero would still be deleted by SQLite; Windows is not tested in CI.
 - **Safe output.** Text taken from a proof is escaped before printing, so a crafted file name cannot drive the terminal. Rich tracebacks are disabled, because they can print local variables such as the salt. Error messages never quote a key or a proof, and the parsing errors that hold their content are discarded, not chained.
 
@@ -219,7 +250,7 @@ The private key is stored next to the log, in `log.db.key`. It is protected as f
 - **Permissions.** Mode `0600`. On POSIX systems, the key is refused if it belongs to another user or if other users can access it, as ssh does.
 - **Safe reading.** The file is opened without following links, and without blocking on a named pipe. It must be a regular file of bounded size. The checks run on the opened descriptor itself, so the file cannot be swapped between the check and the read.
 - **Never printed.** The key never appears in output, logs or error messages. The signer's `repr` shows only the `log_id`.
-- **Not encrypted.** Anyone who can read the key file can sign for the log, so keep it out of shared backups. Encrypting the key is planned for the server (milestone 5).
+- **Not encrypted.** Anyone who can read the key file can sign for the log, so keep it out of shared backups. This holds for the key of a server too: encrypting it is an open question, to settle before one is put online.
 
 ### Verification policy
 
@@ -249,9 +280,10 @@ The private key is stored next to the log, in `log.db.key`. It is protected as f
 | Adversary | Attempt | Defense |
 | --- | --- | --- |
 | Depositor | Swap the file after sealing | Double digest under a per-file salt |
-| Depositor who holds the log key (the local log today) | Backdate a seal | An anchor shows the date by which the tree head existed. Without one, the key holder signs whatever time their clock shows. |
+| Depositor who holds the log key (the local log, or the operator of a server) | Backdate a seal | An anchor shows the date by which the tree head existed. Without one, the key holder signs whatever time their clock shows. |
 | Proof forger | Edit a proof, strip its signature, backdate it, relabel its algorithm | SLH-DSA signature over size, root, time and log identity; strict parser; no-downgrade policy |
 | Log tamperer without the key | Rewrite, reorder or remove entries | Proofs checked with `seal verify --key` against a public key kept elsewhere cannot be forged. The log itself is checked by `seal log check SIZE ROOT --key log.pub`, against a tree head and a public key kept elsewhere. Without `--key`, the read-only audits (`seal log`, `seal verify --log`) trust the key stored in the log file: whoever can write that file can replace it and its key with a re-signed log. Rolling the log back to an earlier copy is detected only if that copy is shorter than the tree head you kept, so keep the latest one. |
+| Log server, or whoever answers in its place | Return a false entry, or learn about the files | The client verifies the answer against a public key obtained beforehand, and sends only a salted hash. The server can still choose the date it signs, refuse to answer, or sign two versions of its log (see the limits below). |
 | Observer | Guess a file from its digest | 32-byte random salt; the file never leaves the machine |
 | Quantum adversary | Forge signatures or find hash collisions | Hash-based signatures and digests in the proof and in the Bitcoin anchor. The RFC 3161 anchor is not: its authority signs with classical cryptography. |
 | Supplier of a crafted log | Make SQLite delete files, hang, or exhaust memory | Neighbouring files checked before opening; bounded SQLite work and value sizes (see the known limits above) |
@@ -264,6 +296,8 @@ The private key is stored next to the log, in `log.db.key`. It is protected as f
 | --- | --- |
 | `timestamp` | Signed, so it cannot be changed without the key. It remains the date the key holder claims: only anchors are independent of it. |
 | Rewrite by the key holder | The holder of the private key can re-sign a rewritten log. A tree head kept outside the log detects changed, removed or reordered entries, but not heads re-signed with other dates: timestamps are not part of the Merkle tree. An anchored proof keeps its date whatever happens to the log afterwards. |
+| Log server | No authentication, TLS or rate limit: whoever reaches it can add entries. Every request audits the whole log, and under many simultaneous deposits some are refused with a 503 and must be sent again. If an answer is lost or refused, its entry stays in the log without a proof. |
+| Two versions of a log | A server could show different logs to different people. `GET /tree-head` and `GET /consistency` let clients compare what they were shown, but no command does it for them yet. |
 | Anchors | Not signed by the log: removing one goes unnoticed. The time of a Bitcoin block is its miner's clock, good to about two hours. |
 | `filename` | Not covered by any hash or signature. It is a hint for humans, by design. |
 
@@ -276,6 +310,8 @@ The private key is stored next to the log, in `log.db.key`. It is protected as f
 | Command | Purpose |
 | --- | --- |
 | `seal file FILE [-o PROOF] [--log PATH] [--anchor]` | Seal a file: append it to the log and write its proof. With `--anchor`, also ask for both anchors (network). |
+| `seal file FILE --server URL --key PUB [-o PROOF] [--anchor]` | The same, in the log of a server (network). |
+| `seal serve --log PATH [--host ADDRESS] [--port PORT]` | Run a log server. Needs the `server` extra. |
 | `seal upgrade PROOF` | Request the missing anchors and complete the pending one (network). |
 | `seal verify FILE [PROOF] [--key PUB] [--log PATH] [--allow-unsigned]` | Verify a file against its proof, offline. |
 | `seal log head` | Audit the log and print its latest signed tree head. |
@@ -290,7 +326,18 @@ The log is located at `--log PATH`, else `$SEAL_LOG`, else `$XDG_DATA_HOME/seal/
 | `1` | The file does not match the proof, or the log was rewritten or tampered with. |
 | `2` | No verdict: unreadable input, invalid or unsupported proof, bad signature or anchor, refused overwrite, anchor not obtained (the proof is kept), internal error. |
 
-Only `seal file --anchor` and `seal upgrade` use the network. The calendars receive a hash of `SHA-256(root_hash)` and a random nonce, FreeTSA receives `SHA-256(root_hash)`, and the block explorers are asked for blocks by height. None of them receives the file, its name, its salt or its digests; each of them sees your IP address and the time of the request.
+Only `seal file` with `--anchor` or `--server`, `seal upgrade` and `seal serve` use the network. A log server receives the leaf hash. The calendars receive a hash of `SHA-256(root_hash)` and a random nonce, FreeTSA receives `SHA-256(root_hash)`, and the block explorers are asked for blocks by height. None of them receives the file, its name, its salt or its digests; each of them sees your IP address and the time of the request.
+
+### HTTP API
+
+| Request | Answer |
+| --- | --- |
+| `POST /seal` with `{"leaf_hash": "<64 hex digits>"}` | `201`, `{"id", "log"}`: `log` is the `log` object of a proof, with its signed tree head |
+| `GET /proof/{id}` | The same answer again |
+| `GET /tree-head` | `{"log_id", "tree_head"}`, the latest head |
+| `GET /consistency?old_size=M&new_size=N` | `{"old_size", "new_size", "consistency_path"}` (RFC 9162 §2.1.4) |
+
+An error is a status code and, except for a refused `Host`, `{"error": "<generic message>"}`: `400` refused `Host`, `404` no such entry or size, `413` body too large, `415` not JSON, `422` invalid request, `500` the log contradicts itself or an internal error, `503` log unavailable, try again.
 
 ### Proof format (version 1)
 
@@ -336,7 +383,7 @@ Shown indented and reordered for reading. Proofs are written as canonical JSON (
 | Storage | About 8 KB per log entry, signature included. |
 | Full log audit | About 1 s per 100,000 entries. |
 
-Indicative figures, measured on one development machine; they vary with hardware. `seal file` audits the whole log while it holds the write lock, so with millions of entries a second writer can give up after its 30-second wait (exit 2). This is fine for a local log; the server (milestone 5) will cache subtrees.
+Indicative figures, measured on one development machine; they vary with hardware. `seal file` audits the whole log while it holds the write lock, so with millions of entries a second writer can give up after its 30-second wait (exit 2). This is fine for a local log or a small server; caching subtrees is left for later.
 
 ## Roadmap
 
@@ -346,7 +393,7 @@ Indicative figures, measured on one development machine; they vary with hardware
 | 2. Log | Append-only SQLite log, consistency proofs, audits, hostile-file hardening | ✅ Done |
 | 3. Signatures | SLH-DSA signed tree heads, offline verification with a public key | ✅ Done |
 | 4. Anchoring | OpenTimestamps (Bitcoin) and RFC 3161 time-stamping, `seal upgrade` | ✅ Done |
-| 5. Service | HTTP API and a standalone verifier (Apache-2.0) | Planned |
+| 5. Service | HTTP log server, `seal file --server`, and a standalone verifier (Apache-2.0) | ✅ Done |
 | 6. Web | Browser demo with client-side hashing and verification | Planned |
 
 The target design is documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (in French).
@@ -358,8 +405,9 @@ uv sync --locked
 scripts/install-liboqs.sh            # once per machine
 uv run pytest                        # unit, property-based and test-vector tests
 uv run ruff check . && uv run ruff format --check .
-uv run mypy --strict src
-uv run bandit -r src
+uv run mypy --strict src verifier
+uv run bandit -r src verifier
+scripts/check-verifier.sh            # the standalone verifier, without the seal package
 git config core.hooksPath .githooks  # pre-push hook: ruff, mypy, pytest
 ```
 
@@ -367,7 +415,7 @@ CI runs the same checks, plus `semgrep --config p/python`. Most tests sign with 
 
 ## License
 
-The `seal` package is licensed under [AGPL-3.0-or-later](LICENSE). The standalone verifier in `verifier/` will be licensed under Apache-2.0, so that anyone can embed proof verification. External contributions will require a contributor license agreement.
+The `seal` package is licensed under [AGPL-3.0-or-later](LICENSE). The standalone verifier in `verifier/` is licensed under [Apache-2.0](verifier/LICENSE), so that anyone can embed proof verification. External contributions will require a contributor license agreement.
 
 ## References
 

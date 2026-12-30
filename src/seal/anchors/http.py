@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The only network code of seal: a bounded https request, for the anchors.
+"""The only network code of seal: a bounded https request, for the anchors and for the
+client of a log server.
 
 No redirect is followed, the body is bounded in size, and every failure is an AnchorError:
 what a server sends is as untrusted as a proof. The time is not strictly bounded, see _read.
 """
 
+import ipaddress
 import time
 import urllib.error
 import urllib.request
@@ -41,6 +43,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _OPENER = urllib.request.build_opener(_NoRedirect)
+# For this computer: a proxy named in the environment would receive the request instead.
+_LOCAL_OPENER = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
 
 
 def fetch(
@@ -59,32 +63,55 @@ def fetch(
     try:
         # The scheme check above rules out file:// and the other schemes ruff warns about.
         request = urllib.request.Request(url, data=data, headers=dict(headers or {}))  # noqa: S310
-        with _OPENER.open(request, timeout=timeout) as response:
-            body = _read(response, timeout)
+    except ValueError as error:
+        raise AnchorError(f"could not reach {who}") from error
+    return send(request, who, timeout)
+
+
+def send(
+    request: urllib.request.Request, who: str, timeout: float, limit: int = MAX_ANCHOR_SIZE
+) -> bytes:
+    """Send a request, over https or to this computer, and return at most `limit` bytes."""
+    local = request.type == "http" and _is_this_computer(request.full_url)
+    if request.type != "https" and not local:
+        raise AnchorError(f"{who} must be reached over https")
+    opener = _LOCAL_OPENER if local else _OPENER
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            body = _read(response, timeout, limit)
     except urllib.error.HTTPError as error:
         kind = NotFoundError if error.code == HTTPStatus.NOT_FOUND else AnchorError
-        raise kind(f"could not reach {who}") from error
+        raise kind(f"could not reach {who} (HTTP {error.code})") from error
     except (OSError, HTTPException, ValueError) as error:
         # OSError covers URLError, timeouts, TLS errors and connections cut while reading.
         # ValueError comes from malformed URLs and headers (Location, Content-Length).
         raise AnchorError(f"could not reach {who}") from error
-    if len(body) > MAX_ANCHOR_SIZE:
-        raise AnchorError(f"{who} sent a response larger than {MAX_ANCHOR_SIZE} bytes")
+    if len(body) > limit:
+        raise AnchorError(f"{who} sent a response larger than {limit} bytes")
     return body
 
 
-def _read(response: HTTPResponse, timeout: float) -> bytes:
+def _is_this_computer(url: str) -> bool:
+    host = urlparse(url).hostname or ""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"
+
+
+def _read(response: HTTPResponse, timeout: float, limit: int) -> bytes:
     """Read the body, up to one byte past the limit: enough to know that it is too large.
 
     The timeout of a socket starts again with every byte received. A deadline keeps a
     server from holding the caller by sending its body slowly. It cannot see the time spent
     inside http.client: headers, chunk sizes and trailers sent slowly or without end can
-    still hold the caller, who then has to interrupt. Only the servers seal names can try.
+    still hold the caller, who then has to interrupt. Only the servers that seal or the user
+    names can try.
     """
     deadline = time.monotonic() + timeout
     body = b""
-    while len(body) <= MAX_ANCHOR_SIZE:
-        chunk = response.read1(MAX_ANCHOR_SIZE + 1 - len(body))
+    while len(body) <= limit:
+        chunk = response.read1(limit + 1 - len(body))
         if not chunk:
             break
         body += chunk

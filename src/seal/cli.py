@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Command line interface: seal file here, seal verify in seal.verify_command, seal upgrade
-in seal.anchor_commands, seal log in seal.log_commands and seal serve in seal.serve_command.
+"""Command line interface: seal file here (seal.remote for a log server), seal verify in
+seal.verify_command, seal upgrade in seal.anchor_commands, seal log in seal.log_commands and
+seal serve in seal.serve_command.
 The core is pure, so all file access happens in them.
 
 Exit codes: 0 for success, 1 for a negative verdict (the file was altered, the log was
@@ -18,18 +19,19 @@ from typing import Annotated
 import typer
 
 from seal.anchor_commands import anchor_proof, upgrade_proof
-from seal.console import EXIT_ERROR, EXIT_FAILED, fail, printable, say
+from seal.console import EXIT_ERROR, EXIT_FAILED, fail, format_time, printable, say
 from seal.core.codec import encode_proof
 from seal.core.digests import hash_chunks, new_salt
 from seal.core.errors import SealError
 from seal.core.merkle import leaf_hash
-from seal.core.proof import LogEntry
+from seal.core.proof import LogEntry, Proof, check_filename
 from seal.core.sealing import build_proof
 from seal.files import InputFile, default_proof_path, read_chunks
 from seal.log.errors import InconsistentLogError, LogError
 from seal.log.guard import SIDE_FILE_SUFFIXES
 from seal.log_commands import LogPath, default_log_path, log_app, open_log
-from seal.proof_files import write_new_file
+from seal.proof_files import check_can_create, write_new_file
+from seal.remote import RemoteLog, ServerAddress, ServerKey
 from seal.serve_command import serve
 from seal.signers.errors import SignerError
 from seal.signers.key_file import KEY_SUFFIX
@@ -41,12 +43,15 @@ app.add_typer(log_app, name="log")
 
 
 @app.command("file")
-def seal_file(
+def seal_file(  # noqa: PLR0913, PLR0917 (one parameter per option)
+    context: typer.Context,
     path: InputFile,
     output: Annotated[
         Path | None, typer.Option("--output", "-o", help="Default: PATH.seal.json")
     ] = None,
     log_path: LogPath = None,
+    server: ServerAddress = None,
+    key_path: ServerKey = None,
     anchor: Annotated[
         bool,
         typer.Option(
@@ -55,23 +60,27 @@ def seal_file(
     ] = False,
 ) -> None:
     """Seal a file: add it to the log and write a proof that it has not changed."""
+    # $SEAL_LOG is not a choice made for this command: only --log contradicts --server.
+    source = context.get_parameter_source("log_path")
+    named = source is not None and source.name == "COMMANDLINE"
+    remote = RemoteLog.from_options(server, key_path, log=named)
     target = output or default_proof_path(path)
     if _is_side_file(target, log_path or default_log_path()):
         fail(f"{printable(target.name)} is the name of a file seal keeps next to the log")
     try:
-        if target.exists():  # spares a long hash, but only write_new_file is free of races
-            raise FileExistsError
-        salt = new_salt()
-        digests = hash_chunks(salt, read_chunks(path))
-        entry = _append(log_path, leaf_hash(digests.leaf_data()))
-        write_new_file(target, encode_proof(build_proof(path.name, salt, digests, entry)))
+        check_filename(path.name)  # nothing is hashed, logged or sent in vain
+        check_can_create(target)
+        proof = _seal(path, log_path, remote)
+        write_new_file(target, encode_proof(proof))
     except FileExistsError:
         fail(f"{printable(target.name)} already exists, and replacing it would lose its salt")
     except OSError as error:
         fail(f"cannot seal the file: {error.strerror}")
     except SealError as error:
         fail(f"cannot seal the file: {error}")
-    say(f"Sealed as entry {entry.leaf_index} of the log. Keep this proof with the file:")
+    if remote is not None:  # the server chose this date: only an anchor checks it
+        say(f"The server dated this seal {format_time(proof.log.tree_head.timestamp)}.")
+    say(f"Sealed as entry {proof.log.leaf_index} of the log. Keep this proof with the file:")
     say(printable(str(target)))
     if anchor:  # after the proof is safe on disk: a failure here never loses the salt
         anchor_proof(target)
@@ -80,6 +89,18 @@ def seal_file(
 app.command("verify")(verify_file)
 app.command("upgrade")(upgrade_proof)
 app.command("serve")(serve)
+
+
+def _seal(path: Path, log_path: Path | None, remote: RemoteLog | None) -> Proof:
+    """Add the file to a log, and return its proof. That of a server is checked first."""
+    salt = new_salt()
+    digests = hash_chunks(salt, read_chunks(path))
+    leaf = leaf_hash(digests.leaf_data())
+    if remote is None:
+        return build_proof(path.name, salt, digests, _append(log_path, leaf))
+    proof = build_proof(path.name, salt, digests, remote.append(leaf))
+    remote.check(proof, digests)
+    return proof
 
 
 def _append(log_path: Path | None, leaf: bytes) -> LogEntry:

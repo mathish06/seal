@@ -6,6 +6,7 @@ writing a new one must never destroy another.
 """
 
 import contextlib
+import errno
 import os
 import sys
 import tempfile
@@ -31,6 +32,17 @@ def read_proof_bytes(path: Path) -> bytes:
     """Read a proof file. One byte over the limit is enough for decode_proof to refuse it."""
     with path.open("rb") as stream:
         return stream.read(MAX_PROOF_SIZE + 1)
+
+
+def check_can_create(path: Path) -> None:
+    """Raise the error write_new_file is bound to meet, before a log gets an entry whose
+    proof could not be kept. Things can still change in between."""
+    if os.path.lexists(path):  # a dangling link too: os.link would not replace it
+        raise FileExistsError
+    if not path.parent.is_dir():
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT))
+    if not os.access(path.parent, os.W_OK | os.X_OK):
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
 
 
 def write_new_file(path: Path, content: bytes) -> None:
