@@ -28,7 +28,7 @@ class Log:
     """Append leaf hashes, and prove inclusion and consistency.
 
     Roots are recomputed from all the leaves at each append: simple and easy to audit, but
-    linear in the size of the log. Fine for a local log; a server will cache subtrees.
+    linear in the size of the log. Fine for a local log or a small server.
     """
 
     def __init__(
@@ -40,11 +40,12 @@ class Log:
         self._signer: Signer | None = None
 
     @classmethod
-    def open(cls, path: Path, *, create: bool, keys: LogKeys) -> Self:
-        """Open a log. With `create`, it is created if needed, with its key, and loads its
-        private key at once: a missing or foreign key is reported before any work."""
-        log = cls(LogStore(path, create=create), keys)
-        if create:
+    def open(cls, path: Path, *, create: bool, keys: LogKeys, write: bool = False) -> Self:
+        """Open a log: to read it, to `write` to one that exists, or to `create` it if needed,
+        with its key, and write to it. Writing loads the private key at once: a missing or
+        foreign key is reported before any work."""
+        log = cls(LogStore(path, create=create, write=write), keys)
+        if create or write:
             try:
                 log._signer = signing_key(log._store, keys)
             except BaseException:
@@ -100,6 +101,25 @@ class Log:
             log_id=signer.public_key.log_id,
         )
 
+    def entry(self, index: int) -> LogEntry | None:
+        """The entry at `index` as append returned it, with the head published then, after
+        auditing the whole log. None if the log has no such entry."""
+        with self._store.snapshot():
+            current = self._store.latest_head()
+            if current is None:
+                self._no_leaves()
+                return None
+            leaves = self._audited_leaves(current)
+            if not 0 <= index < current.tree_size:
+                return None
+            head = self._store.head(index + 1)
+            if head is None:  # the audit above found every head: this cannot happen
+                raise InconsistentLogError(f"the tree head of size {index + 1} is missing")
+            key = self._key()
+            check_signed(head, key, self._keys)
+            path = inclusion_path(leaves[: index + 1], index)
+            return LogEntry(index, leaves[index], path, head, key.log_id)
+
     def head(self, tree_size: int | None = None) -> TreeHead | None:
         """Return the stored tree head of this size, or the latest one, as stored.
 
@@ -145,10 +165,17 @@ class Log:
                 check_signed(head, key, self._keys)
             return head
 
-    def consistency_proof(self, old_size: int, new_size: int) -> tuple[bytes, ...]:
+    def consistency_proof(self, old_size: int, new_size: int) -> tuple[bytes, ...] | None:
+        """The proof between two past sizes, after auditing the whole log. None if the log
+        never reached the new size."""
         if not 0 <= old_size <= new_size:
             raise LogError("the old size must not exceed the new size")
-        return consistency_path(self._store.leaf_hashes(new_size), old_size)
+        with self._store.snapshot():
+            current = self._store.latest_head()
+            leaves = self._audited_leaves(current) if current else self._no_leaves()
+            if new_size > len(leaves):
+                return None
+            return consistency_path(leaves[:new_size], old_size)
 
     def check(
         self, old_size: int, old_root: bytes, kept_key: PublicKey | None = None

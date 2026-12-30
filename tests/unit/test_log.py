@@ -98,12 +98,10 @@ def test_every_old_head_stays_available_and_consistent(path: Path) -> None:
         for size in range(1, 13):
             old = log.head(size)
             assert old is not None
+            path_between = log.consistency_proof(size, latest.tree_size)
+            assert path_between is not None
             verify_consistency(
-                size,
-                latest.tree_size,
-                old.root_hash,
-                latest.root_hash,
-                log.consistency_proof(size, latest.tree_size),
+                size, latest.tree_size, old.root_hash, latest.root_hash, path_between
             )
 
 
@@ -115,6 +113,19 @@ def test_no_head_for_a_size_the_log_never_had(path: Path) -> None:
 def test_a_consistency_proof_cannot_go_backwards(path: Path) -> None:
     with filled(path, 3) as log, pytest.raises(LogError):
         log.consistency_proof(3, 2)
+
+
+def test_no_consistency_proof_for_a_size_the_log_never_had(path: Path) -> None:
+    with filled(path, 3) as log:
+        assert log.consistency_proof(3, 4) is None
+
+
+def test_no_consistency_proof_from_a_rewritten_log(path: Path, tamper: Callable[..., None]) -> None:
+    filled(path, 3).close()
+    tamper(path, ("UPDATE leaves SET leaf_hash = ? WHERE leaf_index = 0", (bytes(32),)))
+
+    with Log.open(path, create=False, keys=KEYS) as log, pytest.raises(InconsistentLogError):
+        log.consistency_proof(1, 2)
 
 
 @pytest.mark.parametrize(
@@ -1167,3 +1178,48 @@ def test_an_audit_of_the_structure_leaves_the_signatures_unread(path: Path) -> N
     assert all(head.signature is not None for head in signed)
     for head in signed:
         check_head_signature(head, KEYS.load_signer().public_key.log_id, trusted())
+
+
+def test_an_entry_can_be_read_back_as_it_was_appended(tmp_path: Path) -> None:
+    with Log.open(tmp_path / "log.db", create=True, keys=KEYS) as log:
+        appended = [log.append(bytes([number]) * 32) for number in range(6)]
+
+        assert [log.entry(index) for index in range(6)] == appended
+        assert log.entry(6) is None
+        assert log.entry(-1) is None
+
+
+def test_an_empty_log_has_no_entry(tmp_path: Path) -> None:
+    with Log.open(tmp_path / "log.db", create=True, keys=KEYS) as log:
+        assert log.entry(0) is None
+
+
+def test_an_entry_whose_own_head_was_signed_by_another_is_refused(
+    path: Path, tamper: Callable[..., None]
+) -> None:
+    """The audit checks the signature of the latest head only: entry checks its own."""
+    with filled(path, 2) as log:
+        head = log.head(1)
+    assert head is not None
+    assert head.signature is not None
+    flipped = bytes([head.signature.value[0] ^ 1]) + head.signature.value[1:]
+    tamper(path, ("UPDATE tree_heads SET signature = ? WHERE tree_size = 1", (flipped,)))
+
+    with Log.open(path, create=False, keys=KEYS) as log:
+        assert log.entry(1) is not None
+        with pytest.raises(InconsistentLogError, match="size 1 is not signed"):
+            log.entry(0)
+
+
+def test_writing_to_a_log_that_does_not_exist_creates_nothing(path: Path) -> None:
+    with pytest.raises(LogError):
+        Log.open(path, create=False, write=True, keys=KEYS)
+
+    assert not path.exists()
+
+
+def test_a_log_opened_to_write_can_be_appended_to(path: Path) -> None:
+    filled(path, 2).close()
+
+    with Log.open(path, create=False, write=True, keys=KEYS) as log:
+        assert log.append(bytes(32)).leaf_index == 2

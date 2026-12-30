@@ -66,15 +66,7 @@ type _Json = int | str | list[_Json] | dict[str, _Json]
 
 def encode_proof(proof: Proof) -> bytes:
     """Serialize a proof to its single canonical representation."""
-    subject, log = proof.subject, proof.log
-    entry: dict[str, _Json] = {
-        "leaf_index": log.leaf_index,
-        "leaf_hash": log.leaf_hash.hex(),
-        "inclusion_path": [element.hex() for element in log.inclusion_path],
-        "tree_head": _encode_tree_head(log.tree_head),
-    }
-    if log.log_id is not None:
-        entry["log_id"] = log.log_id.hex()
+    subject = proof.subject
     document: dict[str, _Json] = {
         "format": FORMAT,
         "version": VERSION,
@@ -87,12 +79,25 @@ def encode_proof(proof: Proof) -> bytes:
                 "blake3": subject.digests.blake3.hex(),
             },
         },
-        "log": entry,
+        "log": encode_log_entry(proof.log),
     }
     # Left out when empty: a proof without anchors is written as it was before them.
     if proof.anchors:
         document["anchors"] = [_encode_anchor(anchor) for anchor in proof.anchors]
     return rfc8785.dumps(document)
+
+
+def encode_log_entry(entry: LogEntry) -> dict[str, _Json]:
+    """The "log" object of a proof: also what a log server answers with."""
+    encoded: dict[str, _Json] = {
+        "leaf_index": entry.leaf_index,
+        "leaf_hash": entry.leaf_hash.hex(),
+        "inclusion_path": [element.hex() for element in entry.inclusion_path],
+        "tree_head": encode_tree_head(entry.tree_head),
+    }
+    if entry.log_id is not None:
+        encoded["log_id"] = entry.log_id.hex()
+    return encoded
 
 
 def _encode_anchor(anchor: Anchor) -> dict[str, _Json]:
@@ -109,7 +114,7 @@ def _base64(value: bytes) -> str:
     return base64.b64encode(value).decode("ascii")
 
 
-def _encode_tree_head(head: TreeHead) -> dict[str, _Json]:
+def encode_tree_head(head: TreeHead) -> dict[str, _Json]:
     encoded: dict[str, _Json] = {
         "tree_size": head.tree_size,
         "root_hash": head.root_hash.hex(),
@@ -122,7 +127,7 @@ def _encode_tree_head(head: TreeHead) -> dict[str, _Json]:
 
 def decode_proof(raw: bytes) -> Proof:
     """Parse and validate a proof file, or raise InvalidProofError."""
-    document = read_object(_parse_json(raw), "proof")
+    document = read_object(parse_json(raw), "proof")
     # The version decides how to read everything else, so it is checked first.
     if document.get("format") != FORMAT:
         raise InvalidProofError("format is not seal-proof")
@@ -249,7 +254,7 @@ def decode_public_key(raw: bytes) -> PublicKey:
     The log_id it states must be the one derived from the key: a file that disagrees
     with itself was altered, or written by something else than Seal.
     """
-    document = read_object(_parse_json(raw, MAX_PUBLIC_KEY_SIZE), "public key")
+    document = read_object(parse_json(raw, MAX_PUBLIC_KEY_SIZE), "public key")
     if document.get("format") != PUBLIC_KEY_FORMAT:
         raise InvalidProofError("format is not seal-public-key")
     if read_integer(document.get("version"), "version") != PUBLIC_KEY_VERSION:
@@ -265,7 +270,8 @@ def decode_public_key(raw: bytes) -> PublicKey:
     return key
 
 
-def _parse_json(raw: bytes, limit: int = MAX_PROOF_SIZE) -> object:
+def parse_json(raw: bytes, limit: int = MAX_PROOF_SIZE) -> object:
+    """Parse untrusted JSON strictly: bounded, without duplicate keys, NaN or -0."""
     if len(raw) > limit:
         raise InvalidProofError("the file is too large")
     document = _loads(raw)

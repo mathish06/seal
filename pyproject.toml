@@ -29,6 +29,12 @@ classifiers = [
 [project.scripts]
 seal = "seal.cli:main"
 
+[project.optional-dependencies]
+server = [
+    "fastapi>=0.170.6",
+    "uvicorn>=0.58.0",
+]
+
 [build-system]
 requires = ["uv_build>=0.12.10,<0.13"]
 build-backend = "uv_build"
@@ -37,10 +43,13 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "bandit>=1.9.4",
+    "httpx>=0.29.0",
     "hypothesis>=6.173.2",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "ruff>=0.17.7",
+    # The tests run the log server, whose libraries are an extra of seal.
+    "seal[server]",
 ]
 
 [tool.ruff]
@@ -96,4 +105,8 @@ addopts = ["--strict-config", "--strict-markers", "--import-mode=importlib"]
 # from verifier/, which is not part of the seal distribution.
 pythonpath = ["tests", "verifier"]
 xfail_strict = true
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # Starlette would rather have httpx2 for its test client. httpx is the approved one.
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+]
