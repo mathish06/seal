@@ -39,6 +39,14 @@ page reads them, does not check them, and says so. An unsigned proof is always r
   still leave the page, use WebRTC, or load a script, style or font from its own
   site.
 
+- **Another site can show this one in a frame**, and draw over it. Only an HTTP header forbids
+  that, and GitHub Pages does not let a site choose its headers. Look at the address bar.
+
+## Publication
+
+CI publishes `dist/` to GitHub Pages from `main`, after every check has passed, and only while
+the repository is public.
+
 ## The sample contract
 
 `public/demo/contract.txt` was sealed in a log made for this demo, whose private key was

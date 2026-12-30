@@ -7,11 +7,13 @@
 
 **Post-quantum file sealing with verifiable, append-only logs.**
 
-Prove that an exact file existed at a given time and has not changed since, without ever disclosing the file.
+Show that a file already existed by a given date, and is still the same to the byte, without publishing it.
 
 [![CI](https://github.com/mathish06/seal/actions/workflows/ci.yml/badge.svg)](https://github.com/mathish06/seal/actions/workflows/ci.yml) ![Signatures: SLH-DSA (FIPS 205)](https://img.shields.io/badge/signatures-SLH--DSA%20%C2%B7%20FIPS%20205-0A1E33) ![Merkle log: RFC 9162](https://img.shields.io/badge/Merkle%20log-RFC%209162-1F4A73) ![Python 3.12](https://img.shields.io/badge/python-3.12-3C6E9E) ![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-F4C55B)
 
-[How it works](#how-it-works) · [Post-quantum security](#post-quantum-security) · [Atomicity and crash safety](#atomicity-and-crash-safety) · [Defense in depth](#defense-in-depth) · [Threat model](#threat-model) · [Roadmap](#roadmap)
+[Try it in your browser](https://mathish06.github.io/seal/) · [How it works](#how-it-works) · [Post-quantum security](#post-quantum-security) · [Atomicity and crash safety](#atomicity-and-crash-safety) · [Defense in depth](#defense-in-depth) · [Threat model](#threat-model) · [Roadmap](#roadmap)
+
+<a href="https://mathish06.github.io/seal/"><img src="docs/assets/demo.gif" alt="The demo site: a sealed contract is valid, and altered as soon as one of its bytes changes" width="760"></a>
 
 </div>
 
@@ -27,7 +29,7 @@ Seal issues a self-contained proof (`.seal.json`) for any file. Anyone holding t
 - **Confidential.** Only salted digests leave your machine, never the file. As long as the proof, which holds the salt, stays private, the digests do not reveal the content, even of short or guessable files.
 - **Tamper-evident.** Every seal goes into an append-only Merkle log, as in [Certificate Transparency](https://certificate.transparency.dev/). Checked against a tree head and a public key kept elsewhere, any rewriting, reordering or removal of past entries is detectable.
 - **Post-quantum.** Tree heads are signed with SLH-DSA (NIST FIPS 205), a signature scheme whose security rests only on hash functions. Proofs issued today are built to remain unforgeable once quantum computers can break RSA and elliptic curves.
-- **Checked by a second implementation.** The [standalone verifier](verifier/README.md) (Apache-2.0) shares no code with the `seal` package.
+- **Checked by a second implementation.** The [standalone verifier](verifier/README.md) (Apache-2.0) shares no code with the `seal` package. It has the same author and uses the same cryptographic libraries, so it does not replace an audit.
 - **Independently dated, on request.** A tree head can be time-stamped by an RFC 3161 authority and committed to Bitcoin through [OpenTimestamps](https://opentimestamps.org/), so that the date no longer rests on the word of the log's owner. Both anchors are checked offline.
 - **Crash-safe.** Each step is atomic: a proof file, a log entry with its signed tree head, and a key file are each written completely or not at all. See [Atomicity and crash safety](#atomicity-and-crash-safety) for the exact guarantees and their limits.
 - **Standards-based.** RFC 9162 (Merkle trees and proofs), FIPS 205 (signatures), RFC 8785 (canonical JSON). No custom cryptographic primitive.
@@ -284,13 +286,14 @@ The private key is stored next to the log, in `log.db.key`. It is protected as f
 | Proof forger | Edit a proof, strip its signature, backdate it, relabel its algorithm | SLH-DSA signature over size, root, time and log identity; strict parser; no-downgrade policy |
 | Log tamperer without the key | Rewrite, reorder or remove entries | Proofs checked with `seal verify --key` against a public key kept elsewhere cannot be forged. The log itself is checked by `seal log check SIZE ROOT --key log.pub`, against a tree head and a public key kept elsewhere. Without `--key`, the read-only audits (`seal log`, `seal verify --log`) trust the key stored in the log file: whoever can write that file can replace it and its key with a re-signed log. Rolling the log back to an earlier copy is detected only if that copy is shorter than the tree head you kept, so keep the latest one. |
 | Log server, or whoever answers in its place | Return a false entry, or learn about the files | The client verifies the answer against a public key obtained beforehand, and sends only a salted hash. The server can still choose the date it signs, refuse to answer, or sign two versions of its log (see the limits below). |
+| Whoever controls the demo site, or the account that publishes it | Make the page say that an altered file is valid | None on the page itself. When the answer matters, run `seal verify` or the standalone verifier on your own computer. |
 | Observer | Guess a file from its digest | 32-byte random salt; the file never leaves the machine |
 | Quantum adversary | Forge signatures or find hash collisions | Hash-based signatures and digests in the proof and in the Bitcoin anchor. The RFC 3161 anchor is not: its authority signs with classical cryptography. |
 | Supplier of a crafted log | Make SQLite delete files, hang, or exhaust memory | Neighbouring files checked before opening; bounded SQLite work and value sizes (see the known limits above) |
 
 **Assumptions.** SHA-256 and BLAKE3 are not broken at the same time. SLH-DSA and its liboqs implementation are sound. The machine that hashes the file is not compromised. The public key used to verify reached you through a trusted channel, not alongside the proof, and its private key was not stolen. For anchored dates: FreeTSA is honest for its tokens, and nobody mined a block of the minimum difficulty (about 1 GWh, and the reward of a real block given up) to forge a Bitcoin date. The block hash shown can be compared with any other source.
 
-**Current limits** (addressed by the roadmap):
+**Current limits** (none is scheduled yet):
 
 | Item | Status |
 | --- | --- |
@@ -394,7 +397,7 @@ Indicative figures, measured on one development machine; they vary with hardware
 | 3. Signatures | SLH-DSA signed tree heads, offline verification with a public key | ✅ Done |
 | 4. Anchoring | OpenTimestamps (Bitcoin) and RFC 3161 time-stamping, `seal upgrade` | ✅ Done |
 | 5. Service | HTTP log server, `seal file --server`, and a standalone verifier (Apache-2.0) | ✅ Done |
-| 6. Web | [Browser demo](web/README.md) with client-side hashing and verification | In progress: the page is ready, not yet online |
+| 6. Web | [Browser demo](web/README.md) with client-side hashing and verification | In progress: ready, published by CI once this repository is public |
 
 The target design is documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (in French).
 
@@ -408,15 +411,19 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy --strict src verifier
 uv run bandit -r src verifier
 scripts/check-verifier.sh            # the standalone verifier, without the seal package
-(cd web && npm ci && npm test && npm run test:browser)   # the demo page, needs Node.js and Chrome
+(cd web && npm ci && npm test && npm run test:browser)   # the demo site, needs Node.js and Chrome
 git config core.hooksPath .githooks  # pre-push hook: ruff, mypy, pytest, web tests
 ```
 
 CI runs the same checks, plus `semgrep`. Most tests sign with Ed25519 (`cryptography`, a development-only dependency), which is thousands of times faster than SLH-DSA, because they test what is signed rather than how. SLH-DSA itself is tested on its own, end to end through the command line, and against frozen vectors. Seal never accepts Ed25519 outside the tests.
 
+## Security
+
+Report a vulnerability in private, as described in [SECURITY.md](SECURITY.md). The [threat model](#threat-model) says what Seal protects against, and what it does not.
+
 ## License
 
-The `seal` package is licensed under [AGPL-3.0-or-later](LICENSE). The standalone verifier in `verifier/` is licensed under [Apache-2.0](verifier/LICENSE), so that anyone can embed proof verification. External contributions will require a contributor license agreement.
+The `seal` package is licensed under [AGPL-3.0-or-later](LICENSE). The standalone verifier in `verifier/` is licensed under [Apache-2.0](verifier/LICENSE), so that anyone can embed proof verification. Code from outside is not accepted for now: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## References
 

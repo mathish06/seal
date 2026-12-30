@@ -613,6 +613,9 @@ strong {
 }
 
 footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.6rem;
   padding-block: 6rem 3rem;
   color: var(--dim);
   font-size: 0.9375rem;

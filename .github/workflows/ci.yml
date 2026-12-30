@@ -4,13 +4,15 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # On main, a run can be publishing the site: it is left to finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UV_VERSION: "0.12.10"
@@ -58,6 +60,11 @@ jobs:
       - run: npm test
       # In the Chrome that the runner already has.
       - run: npm run test:browser
+      # The site that was just tested, kept for the deploy job.
+      - if: github.repository == 'mathish06/seal' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !github.event.repository.private
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: web/dist
 
   security:
     runs-on: ubuntu-latest
@@ -73,3 +80,24 @@ jobs:
       - run: uv run bandit -r src verifier
       # --error makes findings fail the job; without it semgrep exits 0.
       - run: uvx --python 3.12 --exclude-newer "${SEMGREP_EXCLUDE_NEWER}" "semgrep@${SEMGREP_VERSION}" scan --config p/python --config p/typescript --error --metrics=off src verifier web/src
+
+  # Publishes the site from main, once every check has passed. Skipped while the repository
+  # is private: GitHub Pages then needs a paid plan.
+  deploy:
+    if: github.repository == 'mathish06/seal' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    needs: [quality, web, security]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    # A deployment under way is left to finish, whatever is pushed meanwhile.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
