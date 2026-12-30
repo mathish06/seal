@@ -165,7 +165,7 @@ A timestamp proof is only useful if it stays valid for years: contracts, patents
 
 ### The answer: hash-based signatures
 
-Seal signs every tree head with **SLH-DSA-SHA2-128s**, standardized by NIST in [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final) (August 2024, formerly SPHINCS+).
+Seal signs every tree head of a log with **SLH-DSA-SHA2-128s**, standardized by NIST in [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final) (August 2024, formerly SPHINCS+).
 
 | Property | Why it matters |
 | --- | --- |
