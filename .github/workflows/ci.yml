@@ -60,7 +60,7 @@ jobs:
       # In the Chrome that the runner already has.
       - run: npm run test:browser
       # The site that was just tested, kept for the deploy job.
-      - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !github.event.repository.private
+      - if: github.repository == 'mathish06/seal' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !github.event.repository.private
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: web/dist
@@ -83,13 +83,17 @@ jobs:
   # Publishes the site from main, once every check has passed. Skipped while the repository
   # is private: GitHub Pages then needs a paid plan.
   deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    if: github.repository == 'mathish06/seal' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !github.event.repository.private
     needs: [quality, web, security]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       pages: write
       id-token: write
+    # A deployment under way is left to finish, whatever is pushed meanwhile.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

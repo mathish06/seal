@@ -1,0 +1,14 @@
+# Public time-stamp tokens of FreeTSA, frozen as test vectors: not secrets.
+bebe9f81428c34058473f318df9ced67bd294905e985a1af62ef033af3a05906:tests/vectors/rfc3161.json:generic-api-key:7
+bebe9f81428c34058473f318df9ced67bd294905e985a1af62ef033af3a05906:tests/vectors/rfc3161.json:generic-api-key:15
+bebe9f81428c34058473f318df9ced67bd294905e985a1af62ef033af3a05906:tests/vectors/rfc3161.json:generic-api-key:21
+bebe9f81428c34058473f318df9ced67bd294905e985a1af62ef033af3a05906:tests/vectors/rfc3161.json:generic-api-key:27
+bebe9f81428c34058473f318df9ced67bd294905e985a1af62ef033af3a05906:tests/vectors/rfc3161.json:generic-api-key:33
+bebe9f81428c34058473f318df9ced67bd294905e985a1af62ef033af3a05906:tests/vectors/rfc3161.json:generic-api-key:39
+bebe9f81428c34058473f318df9ced67bd294905e985a1af62ef033af3a05906:tests/vectors/rfc3161.json:generic-api-key:45
+66f04f420b7b9fb77b5232e04a9f3183a2c8253b1284a57b66013a3d4cb4a0b3:tests/vectors/rfc3161.json:generic-api-key:7
+66f04f420b7b9fb77b5232e04a9f3183a2c8253b1284a57b66013a3d4cb4a0b3:tests/vectors/rfc3161.json:generic-api-key:15
+66f04f420b7b9fb77b5232e04a9f3183a2c8253b1284a57b66013a3d4cb4a0b3:tests/vectors/rfc3161.json:generic-api-key:21
+66f04f420b7b9fb77b5232e04a9f3183a2c8253b1284a57b66013a3d4cb4a0b3:tests/vectors/rfc3161.json:generic-api-key:27
+66f04f420b7b9fb77b5232e04a9f3183a2c8253b1284a57b66013a3d4cb4a0b3:tests/vectors/rfc3161.json:generic-api-key:33
+66f04f420b7b9fb77b5232e04a9f3183a2c8253b1284a57b66013a3d4cb4a0b3:tests/vectors/rfc3161.json:generic-api-key:39

@@ -29,7 +29,7 @@ Seal issues a self-contained proof (`.seal.json`) for any file. Anyone holding t
 - **Confidential.** Only salted digests leave your machine, never the file. As long as the proof, which holds the salt, stays private, the digests do not reveal the content, even of short or guessable files.
 - **Tamper-evident.** Every seal goes into an append-only Merkle log, as in [Certificate Transparency](https://certificate.transparency.dev/). Checked against a tree head and a public key kept elsewhere, any rewriting, reordering or removal of past entries is detectable.
 - **Post-quantum.** Tree heads are signed with SLH-DSA (NIST FIPS 205), a signature scheme whose security rests only on hash functions. Proofs issued today are built to remain unforgeable once quantum computers can break RSA and elliptic curves.
-- **Checked by a second implementation.** The [standalone verifier](verifier/README.md) (Apache-2.0) shares no code with the `seal` package.
+- **Checked by a second implementation.** The [standalone verifier](verifier/README.md) (Apache-2.0) shares no code with the `seal` package. It has the same author and uses the same cryptographic libraries, so it does not replace an audit.
 - **Independently dated, on request.** A tree head can be time-stamped by an RFC 3161 authority and committed to Bitcoin through [OpenTimestamps](https://opentimestamps.org/), so that the date no longer rests on the word of the log's owner. Both anchors are checked offline.
 - **Crash-safe.** Each step is atomic: a proof file, a log entry with its signed tree head, and a key file are each written completely or not at all. See [Atomicity and crash safety](#atomicity-and-crash-safety) for the exact guarantees and their limits.
 - **Standards-based.** RFC 9162 (Merkle trees and proofs), FIPS 205 (signatures), RFC 8785 (canonical JSON). No custom cryptographic primitive.
@@ -286,13 +286,14 @@ The private key is stored next to the log, in `log.db.key`. It is protected as f
 | Proof forger | Edit a proof, strip its signature, backdate it, relabel its algorithm | SLH-DSA signature over size, root, time and log identity; strict parser; no-downgrade policy |
 | Log tamperer without the key | Rewrite, reorder or remove entries | Proofs checked with `seal verify --key` against a public key kept elsewhere cannot be forged. The log itself is checked by `seal log check SIZE ROOT --key log.pub`, against a tree head and a public key kept elsewhere. Without `--key`, the read-only audits (`seal log`, `seal verify --log`) trust the key stored in the log file: whoever can write that file can replace it and its key with a re-signed log. Rolling the log back to an earlier copy is detected only if that copy is shorter than the tree head you kept, so keep the latest one. |
 | Log server, or whoever answers in its place | Return a false entry, or learn about the files | The client verifies the answer against a public key obtained beforehand, and sends only a salted hash. The server can still choose the date it signs, refuse to answer, or sign two versions of its log (see the limits below). |
+| Whoever controls the demo site, or the account that publishes it | Make the page say that an altered file is valid | None on the page itself. When the answer matters, run `seal verify` or the standalone verifier on your own computer. |
 | Observer | Guess a file from its digest | 32-byte random salt; the file never leaves the machine |
 | Quantum adversary | Forge signatures or find hash collisions | Hash-based signatures and digests in the proof and in the Bitcoin anchor. The RFC 3161 anchor is not: its authority signs with classical cryptography. |
 | Supplier of a crafted log | Make SQLite delete files, hang, or exhaust memory | Neighbouring files checked before opening; bounded SQLite work and value sizes (see the known limits above) |
 
 **Assumptions.** SHA-256 and BLAKE3 are not broken at the same time. SLH-DSA and its liboqs implementation are sound. The machine that hashes the file is not compromised. The public key used to verify reached you through a trusted channel, not alongside the proof, and its private key was not stolen. For anchored dates: FreeTSA is honest for its tokens, and nobody mined a block of the minimum difficulty (about 1 GWh, and the reward of a real block given up) to forge a Bitcoin date. The block hash shown can be compared with any other source.
 
-**Current limits** (addressed by the roadmap):
+**Current limits** (none is scheduled yet):
 
 | Item | Status |
 | --- | --- |
