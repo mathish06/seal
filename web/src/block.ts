@@ -7,7 +7,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 
 import { byId } from "./dom.js";
-import { strip } from "./strip.js";
+import { paint } from "./strip.js";
 
 export const HEADER = hexToBytes(
   "00c0f7235a2fc9b24c2e08cde96ebcb4a238873721e97d488336010000000000" +
@@ -32,7 +32,7 @@ export function startBlock(): void {
     const zeros = /^0*/.exec(hash)?.[0] ?? "";
     const mark = document.createElement("strong");
     mark.textContent = zeros;
-    byId("block-strip", HTMLElement).replaceChildren(strip(header));
+    paint(byId("block-strip", HTMLElement), header, HEADER);
     byId("block-hash", HTMLElement).replaceChildren(mark, hash.slice(zeros.length));
     byId("block-note", HTMLElement).textContent = tampered
       ? "One bit of the block is different. The zeros are gone, so Bitcoin would refuse this block."

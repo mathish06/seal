@@ -1,0 +1,4 @@
+Sample contract, for demonstration only
+
+The seller transfers the workshop and its equipment to the buyer for the sum
+of 48,000 euros, payable in full by 31 March 2027.

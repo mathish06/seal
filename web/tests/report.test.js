@@ -4,32 +4,29 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { HEADER, blockHash } from "../build/block.js";
-import { Bitmap } from "../build/bitmap.js";
+import { verify } from "../build/check.js";
+import { hashFile } from "../build/digests.js";
 import { check, quoted } from "../build/report.js";
 import { load, real, text } from "./vectors.js";
 
 const demo = (name) => new Uint8Array(readFileSync(new URL(`../public/demo/${name}`, import.meta.url)));
-const checkPicture = (bytes) =>
-  check(new Blob([bytes]), demo("picture.bmp.seal.json"), demo("log.pub"));
+const checkContract = (bytes) =>
+  check(new Blob([bytes]), demo("contract.txt.seal.json"), demo("log.pub"));
 
-test("the demo picture is sealed, and each of its pixels counts", async () => {
-  const bitmap = new Bitmap(demo("picture.bmp"));
-  assert.equal((await checkPicture(bitmap.bytes)).verdict, "VALID");
-  for (const [x, y] of [[0, 0], [bitmap.width - 1, 0], [0, bitmap.height - 1], [20, 20]]) {
-    const before = bitmap.color(x, y);
-    bitmap.invert(x, y);
-    assert.notEqual(bitmap.color(x, y), before);
-    assert.equal((await checkPicture(bitmap.bytes)).verdict, "ALTERED");
-    bitmap.invert(x, y);
+test("the sample contract is sealed, and each of its bytes counts", async () => {
+  const contract = demo("contract.txt");
+  const { verdict, digests } = await checkContract(contract);
+  assert.equal(verdict, "VALID");
+  assert.deepEqual(digests.current, digests.sealed);
+  for (const index of [0, contract.indexOf("8".charCodeAt(0)), contract.length - 1]) {
+    const altered = contract.slice();
+    altered[index] ^= 1;
+    const report = await checkContract(altered);
+    assert.equal(report.verdict, "ALTERED");
+    assert.notDeepEqual(report.digests.current.sha256, digests.sealed.sha256);
+    assert.notDeepEqual(report.digests.current.blake3, digests.sealed.blake3);
+    assert.deepEqual(report.digests.sealed.sha256, digests.sealed.sha256);
   }
-  assert.equal((await checkPicture(bitmap.bytes)).verdict, "VALID");
-});
-
-test("one inverted pixel changes its three bytes and no other", () => {
-  const original = demo("picture.bmp");
-  const bitmap = new Bitmap(original.slice());
-  bitmap.invert(5, 7);
-  assert.equal(bitmap.bytes.filter((byte, index) => byte !== original[index]).length, 3);
 });
 
 /** The block height that the OpenTimestamps proof names: a tag, a length, then a varint. */
@@ -48,7 +45,7 @@ test("the block shown is the one that dates the real proof", () => {
   const [bitcoin] = real.document().anchors;
   assert.equal(Buffer.from(HEADER).toString("hex"), bitcoin.block_header);
   assert.equal(blockHash(HEADER), anchored.block_hash);
-  const page = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const page = readFileSync(new URL("../public/technical.html", import.meta.url), "utf8");
   const shown = (label, value) =>
     assert.ok(page.includes(`<dt>${label}</dt><dd>${value}</dd>`), `${label}: ${value}`);
   const day = { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" };
@@ -62,7 +59,10 @@ test("the block shown is the one that dates the real proof", () => {
 });
 
 test("a valid report says what it does not cover", async () => {
-  const { verdict, lines, filename } = await check(real.file, real.proof, real.key);
+  const { verdict, lines, filename, entry } = await check(real.file, real.proof, real.key);
+  const { log } = real.document();
+  assert.ok(entry.includes(log.log_id));
+  assert.ok(entry.startsWith(`Entry ${log.leaf_index} of the ${log.tree_head.tree_size} `));
   assert.equal(filename, real.document().subject.filename);
   assert.equal(verdict, "VALID");
   assert.match(lines.join("\n"), /could sign any date/);
@@ -70,8 +70,38 @@ test("a valid report says what it does not cover", async () => {
   assert.match(lines.join("\n"), /anchors.*does not check them/);
 });
 
+test("a proof whose size was changed is told apart from a changed file", async () => {
+  const document = real.document();
+  document.subject.size += 1;
+  const { verdict, lines } = await check(real.file, text(JSON.stringify(document)), real.key);
+  assert.equal(verdict, "ALTERED");
+  assert.match(lines.join(), /size written in the proof/);
+});
+
+test("the salt never leaves the verification", async () => {
+  const altered = new Blob(["x"]);
+  await assert.rejects(verify(altered, real.proof, real.key), (error) => {
+    assert.deepEqual(Object.keys(error.sealed).sort(), ["blake3", "sha256", "size"]);
+    return true;
+  });
+  for (const file of [altered, real.file]) {
+    const { digests } = await check(file, real.proof, real.key);
+    assert.deepEqual(Object.keys(digests.sealed).sort(), ["blake3", "sha256", "size"]);
+  }
+});
+
+test("a file that claims to be empty is read, and an empty one is accepted", async () => {
+  const salt = new Uint8Array(32);
+  assert.equal((await hashFile(new Blob([]), salt)).size, 0);
+  const moved = new Blob([]);
+  moved.arrayBuffer = () => Promise.reject(new Error("not found"));
+  await assert.rejects(hashFile(moved, salt), /not found/);
+});
+
 test("a refused proof gives no verdict", async () => {
-  assert.equal((await check(real.file, text("{}"), real.key)).verdict, "NO VERDICT");
+  const report = await check(real.file, text("{}"), real.key);
+  assert.equal(report.verdict, "NO VERDICT");
+  assert.equal(report.digests, undefined);
 });
 
 test("a file that cannot be read gives no verdict, and its error is not shown", async () => {

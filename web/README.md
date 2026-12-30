@@ -1,20 +1,20 @@
 # Web demo
 
-A static page that checks a sealed file in the browser. It opens on a sealed picture: change
-one pixel, and the verdict goes from `VALID` to `ALTERED`. Visitors can also check their own
+A static site that checks a sealed file in the browser. It opens on a sealed contract: change
+one byte, and the verdict goes from `Valid` to `Altered`. Visitors can also drop their own
 file, with its proof and the public key of the log.
 
 ```bash
 npm ci
 npm test               # types, vectors, damaged proofs
-npm run test:browser   # the page itself, in Chrome, which must be installed
+npm run test:browser   # the site itself, in Chrome, which must be installed
 npm run page           # writes the site in dist/
 ```
 
 Node.js 24 is used in CI. To look at the page: `python3 -m http.server -d dist`.
 
-Around the demo, the page explains how a file is sealed, what the Bitcoin date and the
-post-quantum signature bring, what someone could try, and what a seal does not prove. It
+`index.html` holds the checker, how a file is sealed, what someone could try, and what a seal
+does not prove. `technical.html` explains the Bitcoin date and the post-quantum signature. It
 hashes the header of the Bitcoin block that dates the real proof of
 `tests/vectors/anchored_proof.json`, and a test compares its header, height and dates with that
 proof.
@@ -36,10 +36,17 @@ page reads them, does not check them, and says so. An unsigned proof is always r
   verifier on your own computer.
 - The files you check stay in the browser: nothing in the page sends them. A content security
   policy also blocks requests, images, frames and forms, but not every way out: a script could
-  still leave the page, use WebRTC, or load a script or style from its own site.
+  still leave the page, use WebRTC, or load a script, style or font from its own
+  site.
 
-## The demo picture
+## The sample contract
 
-`demo/draw_picture.py` draws `public/demo/picture.bmp`, an uncompressed image: one pixel is
-three bytes of the file, and no other byte depends on it. It was sealed in a log made for this
-demo, whose private key was deleted. Its proof is public, salt included, unlike a real one.
+`public/demo/contract.txt` was sealed in a log made for this demo, whose private key was
+deleted. Its proof is public, salt included, unlike a real one. The altered version differs by
+one byte: 48,000 euros become 49,000.
+
+## The font
+
+`public/fonts/archivo.woff2` is [Archivo](https://github.com/Omnibus-Type/Archivo), latin
+subset, under the SIL Open Font License (`OFL.txt`, also in the licences page). It is served
+with the site: nothing is loaded from elsewhere.

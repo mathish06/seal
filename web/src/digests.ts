@@ -13,10 +13,14 @@ export interface Digests {
   readonly size: number;
 }
 
-/** Digests of salt followed by the content, read in chunks. */
+/** Digests of salt followed by the content, read in chunks.
+ *
+ * A file moved or deleted since it was chosen can claim to be empty, and so can a folder. Its
+ * slices then read as empty without an error: only reading it whole fails. */
 export async function hashFile(file: Blob, salt: Uint8Array): Promise<Digests> {
   const first = sha256.create().update(salt);
   const second = blake3.create().update(salt);
+  if (file.size === 0) await file.arrayBuffer();
   let size = 0;
   while (size < file.size) {
     const chunk = new Uint8Array(await file.slice(size, size + CHUNK_SIZE).arrayBuffer());

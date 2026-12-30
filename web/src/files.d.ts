@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Files that esbuild puts in the page itself, so that it has nothing to download. */
 
-declare module "*.bmp" {
+declare module "*.txt" {
   const content: Uint8Array;
   export default content;
 }

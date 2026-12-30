@@ -1,0 +1,142 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- A safety net: the page sends nothing, and this blocks the usual ways to do it. It does
+         not stop everything a script could try, such as leaving the page or WebRTC. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="dark" />
+    <title>Seal: what a proof rests on</title>
+    <meta name="description" content="The Bitcoin date, the post-quantum signature, and what this site checks." />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="technical.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap">
+        <a class="brand" href="index.html">Seal</a>
+        <nav aria-label="Site">
+          <a href="index.html">Check a file</a>
+          <a href="#bitcoin">Bitcoin</a>
+          <a href="#quantum">Post-quantum</a>
+          <a href="#keep">What to keep</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <div class="hero">
+        <h1>What a proof rests on</h1>
+        <div>
+          <p>The date, the signature, and what this site checks or leaves to you.</p>
+          <p id="notice" class="notice">
+            Pre-release, not independently audited. Do not rely on it for legal evidence today.
+          </p>
+        </div>
+      </div>
+
+      <section id="bitcoin" class="first" aria-labelledby="bitcoin-title">
+        <div class="tool">
+          <div>
+            <h2 id="bitcoin-title">A date that does not rest on our word</h2>
+            <p>
+              A date written by one company is worth what that company is worth. So Seal can, on
+              request, commit a hash to the Bitcoin blockchain, through the open OpenTimestamps
+              protocol. It shows that the file was sealed before that block, give or take two hours.
+            </p>
+            <p>
+              Each block needs an enormous amount of computation, and carries the hash of the block
+              before it. To slip a seal into an old block, someone would have to redo that work, and
+              all the work done since, faster than the rest of the network. This holds once you have
+              compared the hash of the block with a public source.
+            </p>
+            <p>Only a hash reaches Bitcoin. Seal has no token, and you need no cryptocurrency.</p>
+          </div>
+          <div class="block">
+            <h3>A real one, from our own tests</h3>
+            <dl>
+              <div><dt>Date signed by the log</dt><dd>29 December 2026, 15:15:50 UTC</dd></div>
+              <div><dt>Bitcoin block</dt><dd>982191</dd></div>
+              <div><dt>Block dated</dt><dd>29 December 2026, 16:12:31 UTC</dd></div>
+            </dl>
+            <p class="small">The 80 bytes of the block header</p>
+            <div id="block-strip" class="strip"></div>
+            <p class="small">Its hash, computed just now by your browser</p>
+            <p id="block-hash" class="hash"></p>
+            <p id="block-note" aria-live="polite"></p>
+            <button id="tamper" class="pick" type="button">Change one bit of the block</button>
+            <p class="small">
+              This page only hashes the block. The standalone verifier checks the path from the
+              sealed file to it. Compare the hash of block 982191 with a Bitcoin explorer. The time
+              of a block is accurate to about two hours.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section id="quantum" aria-labelledby="quantum-title">
+        <h2 id="quantum-title">Why post-quantum, and why now</h2>
+        <div class="columns">
+          <p>
+            Most digital signatures in use today (RSA, elliptic curves) rest on mathematical
+            problems that a large quantum computer would solve. No such machine is known to exist
+            yet. But a contract or a patent may have to be proven in twenty years, and on the day
+            those signatures fall, whoever has such a machine could forge a proof and give it an
+            old date.
+          </p>
+          <p>
+            Seal signs with SLH-DSA, which NIST standardised from SPHINCS+ after a public evaluation
+            of several years. Its security rests only on hash functions, against which no quantum
+            attack is known that would make a forgery practical. The digests, the log and the
+            Bitcoin date rest on hash functions too.
+          </p>
+        </div>
+        <p class="aside">
+          Seal can also add a classic RFC 3161 time-stamp. That one is not post-quantum: the Bitcoin
+          date is the one meant to last.
+        </p>
+      </section>
+
+      <div class="pair">
+        <section id="checks" aria-labelledby="checks-title">
+          <h2 id="checks-title">What this site checks</h2>
+          <ul>
+            <li>
+              <strong>Checked:</strong> both digests of the file, its place in the log, and the
+              signature of the log.
+            </li>
+            <li>
+              <strong>Not checked:</strong> the anchors that date a proof independently of its log.
+              When a file is valid and its proof has some, the result says so.
+            </li>
+            <li>
+              <strong>Two verifiers.</strong> The standalone verifier shares none of our code with the
+              <code>seal</code> command, though both use the same cryptographic libraries. Automated
+              tests compare their verdicts, and those of this site. This does not replace an audit.
+            </li>
+          </ul>
+        </section>
+        <section id="keep" aria-labelledby="keep-title">
+          <h2 id="keep-title">What to keep</h2>
+          <ul>
+            <li>The file, unchanged.</li>
+            <li>Its proof, which is private: it holds the salt.</li>
+            <li>The public key of the log.</li>
+            <li>A copy of the standalone verifier, with the libraries it needs.</li>
+          </ul>
+          <p>Together they can be checked offline, even if Seal no longer exists.</p>
+        </section>
+      </div>
+    </main>
+    <footer class="wrap">
+      <a href="licenses.txt">Licences of this site and of the libraries in it</a>
+    </footer>
+    <noscript><p class="noscript">Turn JavaScript on: files are checked in your browser.</p></noscript>
+  </body>
+</html>

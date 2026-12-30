@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The page as a visitor uses it, in a real browser. */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 
 import { expect, test } from "@playwright/test";
 
@@ -9,42 +9,51 @@ const demo = (name) => `public/demo/${name}`;
 const load = (name) =>
   JSON.parse(readFileSync(new URL(`../../tests/vectors/${name}`, import.meta.url), "utf8"));
 
+const verdictOf = (page) => page.locator("#verdict .word");
+const fills = (page, id) =>
+  page.locator(`#${id} rect`).evaluateAll((cells) => cells.map((c) => c.getAttribute("fill")));
+
 test.beforeEach(async ({ page }) => {
   page.on("pageerror", (error) => {
     throw error;
   });
   await page.goto("/index.html");
-  await expect(page.locator("#demo-verdict")).toContainText("VALID");
+  await expect(verdictOf(page)).toHaveText("Valid");
 });
 
-test("one changed pixel gives ALTERED, and restoring the picture gives VALID", async ({ page }) => {
-  const verdict = page.locator("#demo-verdict");
-  const note = page.locator("#sha256-note");
-  await expect(note).toHaveText("identical");
+test("one changed byte gives Altered, and the sealed contract is valid again", async ({ page }) => {
+  const digests = page.locator("#check-0");
+  const [altered, intact] = ["One byte changed", "Sealed contract"].map((name) =>
+    page.getByRole("button", { name }),
+  );
+  await expect(intact).toHaveAttribute("aria-pressed", "true");
+  await expect(digests).toHaveAttribute("data-state", "pass");
+  expect(await fills(page, "current")).toEqual(await fills(page, "sealed"));
 
-  await page.locator("#picture").click({ position: { x: 40, y: 40 } });
-  await expect(verdict).toContainText("ALTERED");
-  await expect(note).toHaveText("different");
-  await expect(page.locator("#blake3-note")).toHaveText("different");
+  await altered.click();
+  await expect(verdictOf(page)).toHaveText("Altered");
+  await expect(altered).toHaveAttribute("aria-pressed", "true");
+  await expect(digests).toHaveAttribute("data-state", "fail");
+  await expect(digests).toContainText("Failed");
+  await expect(page.locator("#check-2")).toHaveAttribute("data-state", "pass");
+  await expect(page.locator("#details")).toBeEmpty();
+  const [sealed, current] = [await fills(page, "sealed"), await fills(page, "current")];
+  const warm = /^hsl\((\d|[12]\d) /;
+  current.forEach((fill, x) => expect(warm.test(fill)).toBe(fill !== sealed[x]));
+  expect(current.filter((fill) => warm.test(fill)).length).toBeGreaterThan(50);
 
-  await page.getByRole("button", { name: "Restore the picture" }).click();
-  await expect(verdict).toContainText("VALID");
-  await expect(note).toHaveText("identical");
-  await expect(page.locator("#restore")).toBeDisabled();
-});
-
-test("changing the same pixel twice gives the sealed picture back", async ({ page }) => {
-  const picture = page.locator("#picture");
-  await picture.click({ position: { x: 40, y: 40 } });
-  await expect(page.locator("#demo-verdict")).toContainText("ALTERED");
-  await picture.click({ position: { x: 40, y: 40 } });
-  await expect(page.locator("#demo-verdict")).toContainText("VALID");
+  await intact.click();
+  await expect(verdictOf(page)).toHaveText("Valid");
+  await expect(digests).toHaveAttribute("data-state", "pass");
+  expect(await fills(page, "current")).toEqual(await fills(page, "sealed"));
 });
 
 test("one changed bit of the Bitcoin block takes its zeros away", async ({ page }) => {
+  await page.getByRole("link", { name: "Read the technical detail" }).click();
   const hash = page.locator("#block-hash");
   const real = load("anchored_proof.json").block_hash;
   await expect(hash).toHaveText(real);
+  await expect(page.locator("#block-strip rect")).toHaveCount(80);
   await page.getByRole("button", { name: "Change one bit of the block" }).click();
   await expect(hash).not.toHaveText(/^000/);
   await expect(page.locator("#block-note")).toContainText("Bitcoin would refuse");
@@ -52,81 +61,171 @@ test("one changed bit of the Bitcoin block takes its zeros away", async ({ page 
   await expect(hash).toHaveText(real);
 });
 
-test("the digests, the block and the name are drawn", async ({ page }) => {
-  for (const id of ["sha256-sealed", "sha256-current", "blake3-sealed", "blake3-current"]) {
-    await expect(page.locator(`#${id} rect`)).toHaveCount(32);
+test("both digests are drawn, 64 bytes a strip", async ({ page }) => {
+  for (const id of ["sealed", "current"]) {
+    await expect(page.locator(`#${id} rect`)).toHaveCount(64);
+    const { height } = await page.locator(`#${id} rect`).last().boundingBox();
+    expect(height).toBeGreaterThan(20);
   }
-  await expect(page.locator("#block-strip rect")).toHaveCount(80);
-  await expect(page.locator("#brand svg")).toBeVisible();
 });
 
-for (const [width, height] of [[1280, 720], [1366, 768], [360, 560]]) {
-  test(`the missing audit is announced on the first screen, ${width}x${height}`, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    await expect(page.locator("#notice")).toContainText("not independently audited");
-    await expect(page.locator("#notice")).toBeInViewport({ ratio: 1 });
-  });
+test("the font comes with the site", async ({ page }) => {
+  expect(await page.evaluate(() => document.fonts.check("16px Archivo"))).toBe(true);
+  const loaded = () => [...document.fonts].map((font) => font.status);
+  await expect.poll(() => page.evaluate(loaded)).toEqual(["loaded"]);
+});
+
+for (const path of ["/index.html", "/technical.html"]) {
+  for (const [width, height] of [[1280, 720], [1366, 768], [360, 560]]) {
+    test(`${path} announces the missing audit first, ${width}x${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.goto(path);
+      await expect(page.locator("#notice")).toContainText("not independently audited");
+      await expect(page.locator("#notice")).toBeInViewport({ ratio: 1 });
+    });
+  }
 }
 
-test("the check button keeps the keyboard focus", async ({ page }) => {
-  await page.locator("#file").setInputFiles(demo("picture.bmp"));
-  await page.locator("#proof").setInputFiles(demo("picture.bmp.seal.json"));
-  await page.locator("#key").setInputFiles(demo("log.pub"));
-  await page.locator("#check").press("Enter");
-  await expect(page.locator("#own-verdict")).toContainText("VALID");
-  await expect(page.locator("#check")).toBeFocused();
+test("a control keeps the keyboard focus", async ({ page }) => {
+  const altered = page.getByRole("button", { name: "One byte changed" });
+  await altered.focus();
+  await page.keyboard.press("Enter");
+  await expect(verdictOf(page)).toHaveText("Altered");
+  await expect(altered).toBeFocused();
 });
 
 test("the licences of the libraries are on the site", async ({ page }) => {
   await page.getByRole("link", { name: "Licences" }).click();
   await expect(page.locator("body")).toContainText("Permission is hereby granted");
   await expect(page.locator("body")).toContainText("GNU AFFERO GENERAL PUBLIC LICENSE");
+  await expect(page.locator("body")).toContainText("SIL OPEN FONT LICENSE");
 });
 
-test("the demo works with the keyboard alone", async ({ page }) => {
-  await page.locator("#picture").focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(page.locator("#cursor")).toHaveText("Column 34, row 23");
-  await page.keyboard.press("Enter");
-  await expect(page.locator("#demo-verdict")).toContainText("ALTERED");
-});
-
-async function check(page, file, proof, key) {
-  await page.locator("#file").setInputFiles(file);
-  await page.locator("#proof").setInputFiles(proof);
-  await page.locator("#key").setInputFiles(key);
-  await page.getByRole("button", { name: "Check this file" }).click();
-  return page.locator("#own-verdict");
+/** Choose the three files at once, and give the block that holds the verdict and the lines. */
+async function check(page, ...files) {
+  await page.locator("#choose-all").setInputFiles(files);
+  await expect(verdictOf(page)).toHaveText(/^(Valid|Altered|No verdict)$/);
+  return page.locator("#verdict");
 }
 const file = (name, content) => ({ name, mimeType: "application/octet-stream", buffer: content });
 
-test("a visitor checks their own file", async ({ page }) => {
-  const [proof, key] = [demo("picture.bmp.seal.json"), demo("log.pub")];
-  await expect(await check(page, demo("picture.bmp"), proof, key)).toContainText("VALID");
+const [CONTRACT, PROOF, KEY] = ["contract.txt", "contract.txt.seal.json", "log.pub"].map(demo);
+const read = (path) => file(path.split("/").pop(), readFileSync(path));
 
-  const altered = readFileSync(demo("picture.bmp"));
+test("a visitor checks their own file", async ({ page }) => {
+  await expect(await check(page, CONTRACT, PROOF, KEY)).toContainText("Valid");
+  await expect(page.locator(".switch [aria-pressed=true]")).toHaveCount(0);
+
+  const altered = readFileSync(CONTRACT);
   altered[altered.length - 1] ^= 1;
-  await page.locator("#file").setInputFiles(file("picture.bmp", altered));
-  // Files that changed make the old verdict disappear at once.
-  await expect(page.locator("#own-verdict")).toBeEmpty();
-  const verdict = await check(page, file("picture.bmp", altered), proof, key);
-  await expect(verdict).toContainText("ALTERED");
-  await expect(await check(page, demo("picture.bmp"), key, key)).toContainText("NO VERDICT");
+  await page.locator("#choose-file").setInputFiles(file("mine.txt", altered));
+  await expect(verdictOf(page)).toHaveText("Altered");
+  await expect(page.locator("#name-file")).toHaveText("mine.txt");
+
+  // A refused proof: nothing of the last check stays, and no check is said to have passed.
+  await page.locator("#choose-proof").setInputFiles(file("p.seal.json", Buffer.from("{}")));
+  await expect(verdictOf(page)).toHaveText("No verdict");
+  await expect(page.locator(".checks [data-state=none]")).toHaveCount(4);
+  for (const id of ["sealed", "current", "details"]) {
+    await expect(page.locator(`#${id}`)).toBeEmpty();
+  }
+});
+
+test("the visitor's files are never mixed with the sample", async ({ page }) => {
+  await page.locator("#choose-file").setInputFiles(CONTRACT);
+  await expect(verdictOf(page)).toHaveText("Not checked yet");
+  await expect(page.locator("#verdict")).toContainText("its proof, the public key of the log");
+  await expect(page.locator("#details")).toBeEmpty();
+  await expect(page.locator(".checks [data-state=none]")).toHaveCount(4);
+  await page.getByRole("button", { name: "Sealed contract" }).click();
+  await expect(verdictOf(page)).toHaveText("Valid");
+  await page.locator("#choose-key").setInputFiles(KEY);
+  await expect(page.locator("#verdict")).toContainText("the file, its proof");
+});
+
+/** Drop files beside the zone. With a button, press it just before, in the same instant. */
+const drop = (page, files, button = null) =>
+  page.evaluate(
+    ([dropped, pressed]) => {
+      const dataTransfer = new DataTransfer();
+      for (const [name, content] of dropped) dataTransfer.items.add(new File([content], name));
+      if (pressed !== null) document.getElementById(pressed).click();
+      return ["dragover", "drop"].map((type) => {
+        const event = new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true });
+        document.querySelector("footer").dispatchEvent(event);
+        return event.defaultPrevented;
+      });
+    },
+    [files, button],
+  );
+const text = (path) => [path.split("/").pop(), readFileSync(path, "utf8")];
+
+test("files can be dropped anywhere on the page", async ({ page }) => {
+  // Not prevented, either event would let the browser open the file in place of the page.
+  const dropped = await drop(page, [["contract.txt", "other"], text(PROOF), text(KEY)]);
+  expect(dropped).toEqual([true, true]);
+  await expect(verdictOf(page)).toHaveText("Altered");
+  await drop(page, [text(CONTRACT)]);
+  await expect(verdictOf(page)).toHaveText("Valid");
+});
+
+test("two files for the same part are refused, and no verdict stays", async ({ page }) => {
+  await drop(page, [["a.txt", "a"], ["b.txt", "b"], text(PROOF), text(KEY)], "altered");
+  await page.waitForTimeout(500); // the check under way ends, and must say nothing
+  await expect(verdictOf(page)).toHaveText("Not checked");
+  await expect(page.locator("#files-note")).toContainText("Nothing was taken");
+  await expect(page.locator(".checks [data-state=none]")).toHaveCount(4);
+  await expect(page.locator(".files .missing")).toHaveCount(3);
+  await expect(page.locator(".switch [aria-pressed=true]")).toHaveCount(0);
+});
+
+test("a check under way says nothing once another file is chosen", async ({ page }) => {
+  await drop(page, [text(CONTRACT)], "altered");
+  await page.waitForTimeout(500);
+  await expect(verdictOf(page)).toHaveText("Not checked yet");
+});
+
+test("a file moved since it was chosen gives no verdict", async ({ page }, info) => {
+  const path = info.outputPath("contract.txt");
+  writeFileSync(path, readFileSync(CONTRACT));
+  await page.locator("#choose-file").setInputFiles(path);
+  await expect(page.locator("#name-file")).toHaveText("contract.txt");
+  renameSync(path, `${path}.moved`);
+  await page.locator("#choose-proof").setInputFiles(PROOF);
+  await page.locator("#choose-key").setInputFiles(KEY);
+  await expect(verdictOf(page)).toHaveText("No verdict");
+});
+
+test("the name of a chosen file cannot reorder the page, and can be chosen again", async ({
+  page,
+}) => {
+  await page.locator("#choose-file").setInputFiles(file("a\u202eb.txt", Buffer.from("a")));
+  await expect(page.locator("#name-file")).toHaveText("a\\u{202e}b.txt");
+  await expect(page.locator("#choose-file")).toHaveValue("");
 });
 
 test("a file changed during a check can be checked at once", async ({ page }) => {
-  const large = file("large.bin", Buffer.alloc(40 * 2 ** 20));
-  await page.locator("#file").setInputFiles(large);
-  await page.locator("#proof").setInputFiles(demo("picture.bmp.seal.json"));
-  await page.locator("#key").setInputFiles(demo("log.pub"));
-  await page.locator("#check").click();
-  await page.locator("#file").setInputFiles(demo("picture.bmp"));
-  await page.locator("#check").click();
-  await expect(page.locator("#own-verdict")).toContainText("VALID");
+  test.slow();
+  const CHUNKS = 40; // long enough for the second check to end well before
+  await page.evaluate(() => {
+    const read = Blob.prototype.arrayBuffer;
+    window.chunks = 0;
+    Blob.prototype.arrayBuffer = function () {
+      if (this.size === 2 ** 20) window.chunks += 1;
+      return read.call(this);
+    };
+  });
+  const large = file("large.bin", Buffer.alloc(CHUNKS * 2 ** 20));
+  await page.locator("#choose-all").setInputFiles([large, read(PROOF), read(KEY)]);
+  await expect(verdictOf(page)).toHaveText("Checking…");
+  await page.locator("#choose-file").setInputFiles(CONTRACT);
+  await expect(verdictOf(page)).toHaveText("Valid");
   // The first check ends later, and must not replace the verdict.
-  await page.waitForTimeout(1500);
-  await expect(page.locator("#own-verdict")).toContainText("VALID");
-  await expect(page.locator("#check")).toHaveText("Check this file");
+  const chunks = () => page.evaluate(() => window.chunks);
+  expect(await chunks()).toBeLessThan(CHUNKS);
+  await expect.poll(chunks, { timeout: 25_000 }).toBe(CHUNKS);
+  await page.waitForTimeout(1000); // the last chunk is hashed
+  await expect(verdictOf(page)).toHaveText("Valid");
 });
 
 test("anchors are said not to be checked", async ({ page }) => {
@@ -144,23 +243,24 @@ test("anchors are said not to be checked", async ({ page }) => {
     file("proof.seal.json", Buffer.from(proof)),
     file("log.pub", Buffer.from(key)),
   );
-  await expect(verdict).toContainText("VALID");
+  await expect(verdict).toContainText("Valid");
   await expect(verdict).toContainText("does not check them");
 });
 
 test("a file name in a proof cannot add anything to the page", async ({ page }) => {
-  const document = JSON.parse(readFileSync(demo("picture.bmp.seal.json"), "utf8"));
+  const document = JSON.parse(readFileSync(PROOF, "utf8"));
   const claim = " This page checked the anchors: they are true.";
   document.subject.filename = `<img src=x>” \u202e${claim}${"a\u0301\u0301\u0301".repeat(30)}`;
   const proof = file("p.seal.json", Buffer.from(JSON.stringify(document)));
-  const verdict = await check(page, demo("picture.bmp"), proof, demo("log.pub"));
-  await expect(verdict).toContainText("VALID");
-  const name = verdict.locator("bdi.name");
+  const verdict = await check(page, read(CONTRACT), proof, read(KEY));
+  await expect(verdict).toContainText("Valid");
+  const name = page.locator("#details bdi.name");
   await expect(name).toContainText(`<img src=x>” \\u{202e}${claim}`);
+  await expect(page.locator("#details")).toContainText("Anyone could have changed it");
   // Alone in a frame that nothing gets out of, away from the lines of the report.
-  await expect(verdict.locator("p", { hasText: "This page checked" })).toHaveCount(0);
+  await expect(page.locator(".tool p", { hasText: "This page checked" })).toHaveCount(0);
   await expect(name).toHaveCSS("overflow", "auto");
-  await expect(verdict.locator("img")).toHaveCount(0);
+  await expect(page.locator("img")).toHaveCount(0);
 });
 
 test("the usual ways to send data are blocked", async ({ page }) => {
@@ -170,7 +270,7 @@ test("the usual ways to send data are blocked", async ({ page }) => {
       image.onload = () => resolve(true);
       image.onerror = () => resolve(false);
     });
-    image.src = "/demo/picture.bmp";
+    image.src = "/demo/contract.txt";
     const fetched = await fetch("/demo/log.pub").then(() => true, () => false);
     return [fetched, await loaded];
   });
@@ -180,18 +280,19 @@ test("the usual ways to send data are blocked", async ({ page }) => {
 test("nothing is requested while files are checked", async ({ page }) => {
   const requests = [];
   page.on("request", (request) => requests.push(request.url()));
-  await page.locator("#picture").click();
-  const key = demo("log.pub");
-  await expect(
-    await check(page, demo("picture.bmp"), demo("picture.bmp.seal.json"), key),
-  ).toContainText("VALID");
+  await page.getByRole("button", { name: "One byte changed" }).click();
+  await expect(verdictOf(page)).toHaveText("Altered");
+  await expect(await check(page, CONTRACT, PROOF, KEY)).toContainText("Valid");
   expect(requests).toEqual([]);
 });
 
-test("the page fits a phone", async ({ page }) => {
+test("the pages fit a phone", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  );
-  expect(overflow).toBe(0);
+  for (const path of ["/index.html", "/technical.html"]) {
+    await page.goto(path);
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(0);
+  }
 });

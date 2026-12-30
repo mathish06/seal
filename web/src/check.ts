@@ -53,6 +53,7 @@ export function checkFile(proof: Proof, digests: Digests): void {
   const sameSha256 = equalBytes(subject.sha256, digests.sha256);
   const sameBlake3 = equalBytes(subject.blake3, digests.blake3);
   if (!sameSha256 || !sameBlake3 || subject.size !== digests.size) {
-    throw new FileMismatchError("the file does not match the proof");
+    const { sha256, blake3, size } = subject; // never the salt: an error can end up in a log
+    throw new FileMismatchError("the file does not match the proof", { sha256, blake3, size }, digests);
   }
 }
