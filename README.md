@@ -408,7 +408,7 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy --strict src verifier
 uv run bandit -r src verifier
 scripts/check-verifier.sh            # the standalone verifier, without the seal package
-git config core.hooksPath .githooks  # pre-push hook: ruff, mypy, pytest
+git config core.hooksPath .githooks  # pre-push hook: ruff, mypy, pytest, web tests
 ```
 
 CI runs the same checks, plus `semgrep --config p/python`. Most tests sign with Ed25519 (`cryptography`, a development-only dependency), which is thousands of times faster than SLH-DSA, because they test what is signed rather than how. SLH-DSA itself is tested on its own, end to end through the command line, and against frozen vectors. Seal never accepts Ed25519 outside the tests.

@@ -1,0 +1,19 @@
+{
+  "name": "seal-web",
+  "description": "Verify a Seal proof in the browser. Not published to npm.",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "test": "tsc && node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.7.1"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

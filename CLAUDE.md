@@ -14,7 +14,7 @@ Le nom « Seal » est provisoire.
 
 ## Règles non négociables (crypto)
 
-- **Aucune crypto maison.** Uniquement : `hashlib` (SHA-256), `blake3`, `liboqs-python` (SLH-DSA), `opentimestamps`, `rfc3161-client`, `rfc8785` (JSON canonique). Jamais d'implémentation à la main d'une primitive (hash, signature, RNG).
+- **Aucune crypto maison.** Dans `web/` : `@noble/hashes` et `@noble/post-quantum`. Ailleurs, uniquement : `hashlib` (SHA-256), `blake3`, `liboqs-python` (SLH-DSA), `opentimestamps`, `rfc3161-client`, `rfc8785` (JSON canonique). Jamais d'implémentation à la main d'une primitive (hash, signature, RNG).
 - Le Merkle tree, lui, est implémenté à la main (objectif pédagogique), en suivant **exactement** RFC 9162 §2.1 :
   - feuille : `SHA-256(0x00 ‖ données)`, nœud : `SHA-256(0x01 ‖ gauche ‖ droite)` (séparation de domaine, obligatoire) ;
   - arbre de n feuilles : découpage à k = la plus grande puissance de 2 strictement inférieure à n ;
@@ -69,8 +69,9 @@ Dépendances entre modules : `core` ← `log` ← `api`/`cli` ; `signers` et `an
 - `uv run pytest tests/property` — tests par propriétés (hypothesis)
 - `uv run ruff check . && uv run ruff format --check .` — lint et format
 - `uv run mypy --strict src verifier` — typage
-- Une tâche n'est terminée que si ces quatre commandes passent.
-- `git config core.hooksPath .githooks` — active le hook pre-push (ruff, mypy, pytest), une fois par clone.
+- `npm ci && npm test`, dans `web/` — typage et tests de la page web
+- Une tâche n'est terminée que si ces cinq commandes passent.
+- `git config core.hooksPath .githooks` — active le hook pre-push (ruff, mypy, pytest, tests de `web/`), une fois par clone.
 
 ## Conventions
 
@@ -105,7 +106,9 @@ Dépendances entre modules : `core` ← `log` ← `api`/`cli` ; `signers` et `an
 
 ## Jalon en cours
 
-**Aucun jalon ouvert.** Le prochain est le jalon 6 (page web de démo, `docs/ARCHITECTURE.md` §7) : proposer un plan et attendre ma validation avant de coder.
+**Jalon 6 — Page web de démo.** Une PR par étape : 1. vérification en TypeScript ; 2. page de démo ; 3. mise en ligne, GIF et docs. Une issue GitHub par étape (#21 à #23).
+Choix du jalon (validés) : `docs/ARCHITECTURE.md` §7, jalon 6. L'hébergement reste à choisir : demander avant toute mise en ligne.
+Fini quand : la démo « un pixel modifié → ALTÉRÉ » tourne en ligne.
 `verifier/` n'importe jamais `seal`. Aucun appel réseau dans les tests.
 
 Jalon 1 (Core) : terminé, PR #1. Jalon 2 (Journal) : terminé, PR #2 et #3. Jalon 3 (Signatures) : terminé, PR #4 ; corrections de durabilité de la preuve et de `seal log check --key` ensuite. Jalon 4 (Ancrages) : terminé, PR #9 à #11 ; critère atteint le 2026-12-29 sur un vrai bloc Bitcoin. Les ancrages ne sont pas signés, et certains de leurs octets ne sont pas authentifiés : exceptions à la règle « un bit inversé fait échouer `verify` », fixées par des tests et signalées par la CLI. Jalon 5 (API et vérificateur autonome) : terminé, issues #12 à #15, PR #16 à #20 ; critère atteint : `scripts/check-verifier.sh` valide une preuve sans le package `seal`, en CI. Choix de ces jalons : `docs/ARCHITECTURE.md` §7. L'étape « Publication » vient après le jalon 6 (`docs/ARCHITECTURE.md` §7).
