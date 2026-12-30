@@ -60,7 +60,7 @@ Un **vérificateur autonome** prend le fichier, la preuve et les données publiq
 
 ## 4. Choix cryptographiques
 
-Uniquement des primitives publiques et étudiées, prises dans des bibliothèques existantes et jamais réécrites ici. Toutes ces bibliothèques n'ont pas été auditées (§7, jalon 6). Chaque choix est nommé dans la preuve pour pouvoir être remplacé.
+Uniquement des primitives publiques et étudiées, prises dans des bibliothèques existantes et jamais réécrites ici. Certaines de ces bibliothèques n'ont pas été auditées (§7, jalon 6). Chaque choix est nommé dans la preuve pour pouvoir être remplacé.
 
 | Brique | Choix v1 | Pourquoi |
 | --- | --- | --- |
