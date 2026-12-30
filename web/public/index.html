@@ -34,7 +34,7 @@
       <div class="hero">
         <h1>Is this still the file that was sealed?</h1>
         <div>
-          <p>Seal shows that a file already existed by a given date, without publishing it.</p>
+          <p>Seal lets you show that a file already existed by a given date, without publishing it.</p>
           <p id="notice" class="notice">
             Pre-release, <a href="#status">not independently audited</a>. Do not rely on it for
             legal evidence today.
@@ -132,15 +132,15 @@
           <h2 id="how-title">One file, tied to everything around it</h2>
           <p>
             Each entry of the log is hashed with its neighbours, up to a single value: the root.
-            Change one entry, and the root changes. The log signs it, and on request, a hash of
-            that signed state is committed to Bitcoin.
+            Change one entry, and the root changes. The log signs it. On request, a
+            hash of the root is also committed to Bitcoin.
           </p>
         </div>
         <div class="tree" tabindex="0" role="group" aria-label="Diagram of the log">
           <svg viewBox="0 0 1100 330" role="img" aria-labelledby="tree-title">
             <title id="tree-title">
-              A tree of eight entries. From your file, a path goes up to the root, which is signed,
-              then committed to a Bitcoin block.
+              A tree of eight entries. From your file, a path goes up to the root, which is signed
+              and, on request, committed to a Bitcoin block.
             </title>
             <path class="link" d="M80 270C80 232 120 232 120 194" />
             <path class="link" d="M160 270C160 232 120 232 120 194" />
@@ -156,8 +156,8 @@
             <path class="hot" d="M240 270C240 232 280 232 280 194" />
             <path class="hot" d="M280 194C280 156 200 156 200 118" />
             <path class="hot" d="M200 118C200 80 360 80 360 42" />
-            <path class="signed" d="M360 42H770" />
-            <path class="anchored" d="M770 42H985" />
+            <path class="signed" d="M360 42H900" />
+            <path class="anchored" d="M378 44C620 50 640 146 876 146" />
             <circle class="node" cx="80" cy="270" r="7" />
             <circle class="node" cx="160" cy="270" r="7" />
             <circle class="own" cx="240" cy="270" r="13" />
@@ -173,12 +173,12 @@
             <circle class="path" cx="200" cy="118" r="9" />
             <circle class="node" cx="520" cy="118" r="7" />
             <circle class="path" cx="360" cy="42" r="13" />
-            <circle class="head" cx="770" cy="42" r="15" />
-            <rect class="bitcoin" x="972" y="22" width="40" height="40" rx="11" />
+            <circle class="head" cx="900" cy="42" r="15" />
+            <rect class="bitcoin" x="880" y="126" width="40" height="40" rx="11" />
             <text x="240" y="312">Your file</text>
             <text x="360" y="20">Root</text>
-            <text x="770" y="88">Signed</text>
-            <text x="992" y="88">Bitcoin block</text>
+            <text class="beside" x="934" y="48">Signed</text>
+            <text class="beside" x="934" y="152">Bitcoin block</text>
           </svg>
         </div>
         <div class="steps">
@@ -188,7 +188,8 @@
           </div>
           <div class="log">
             <h3>Log</h3>
-            <p>It only grows, like the public logs of web certificates (RFC 9162).</p>
+            <p>Built to only grow, like the public logs of web certificates (RFC 9162). A rewrite can be
+              shown.</p>
           </div>
           <div class="signature">
             <h3>Signature</h3>
@@ -196,7 +197,7 @@
           </div>
           <div class="bitcoin">
             <h3>Bitcoin</h3>
-            <p>Shows that the file was sealed before a block, give or take two hours.</p>
+            <p>On request, shows that the file was sealed before a block, give or take two hours.</p>
           </div>
         </div>
       </section>

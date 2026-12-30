@@ -48,15 +48,20 @@ class Checker {
   private sort(files: readonly File[]): void {
     if (files.length === 0) return;
     const chosen = sortFiles(files);
-    if (chosen === null) {
-      this.note.textContent =
-        "Nothing was taken: several of these files could play the same part. Choose them one by one.";
-      return;
-    }
-    this.add(chosen);
+    if (chosen !== null) return this.add(chosen);
+    // The result on screen is not about these files: it must not look like their verdict.
+    this.own = {};
+    this.latest += 1;
+    this.press(null);
+    for (const role of ROLES) this.name(role, undefined);
+    const line = "Several of these files could play the same part. Choose them one by one.";
+    this.note.textContent = `Nothing was taken. ${line}`;
+    clear("Not checked", line);
   }
 
   private add(files: Chosen<File>): void {
+    // Read now: a file moved later would claim to be empty, instead of failing to be read.
+    for (const file of Object.values(files)) void file.size;
     this.own = { ...this.own, ...files };
     this.note.textContent = "";
     this.press(null);

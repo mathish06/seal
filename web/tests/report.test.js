@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { HEADER, blockHash } from "../build/block.js";
+import { verify } from "../build/check.js";
+import { hashFile } from "../build/digests.js";
 import { check, quoted } from "../build/report.js";
 import { load, real, text } from "./vectors.js";
 
@@ -66,6 +68,34 @@ test("a valid report says what it does not cover", async () => {
   assert.match(lines.join("\n"), /could sign any date/);
   assert.doesNotMatch(lines.join("\n"), new RegExp(filename));
   assert.match(lines.join("\n"), /anchors.*does not check them/);
+});
+
+test("a proof whose size was changed is told apart from a changed file", async () => {
+  const document = real.document();
+  document.subject.size += 1;
+  const { verdict, lines } = await check(real.file, text(JSON.stringify(document)), real.key);
+  assert.equal(verdict, "ALTERED");
+  assert.match(lines.join(), /size written in the proof/);
+});
+
+test("the salt never leaves the verification", async () => {
+  const altered = new Blob(["x"]);
+  await assert.rejects(verify(altered, real.proof, real.key), (error) => {
+    assert.deepEqual(Object.keys(error.sealed).sort(), ["blake3", "sha256", "size"]);
+    return true;
+  });
+  for (const file of [altered, real.file]) {
+    const { digests } = await check(file, real.proof, real.key);
+    assert.deepEqual(Object.keys(digests.sealed).sort(), ["blake3", "sha256", "size"]);
+  }
+});
+
+test("a file that claims to be empty is read, and an empty one is accepted", async () => {
+  const salt = new Uint8Array(32);
+  assert.equal((await hashFile(new Blob([]), salt)).size, 0);
+  const moved = new Blob([]);
+  moved.arrayBuffer = () => Promise.reject(new Error("not found"));
+  await assert.rejects(hashFile(moved, salt), /not found/);
 });
 
 test("a refused proof gives no verdict", async () => {

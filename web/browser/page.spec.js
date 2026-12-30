@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The page as a visitor uses it, in a real browser. */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 
 import { expect, test } from "@playwright/test";
 
@@ -37,7 +37,10 @@ test("one changed byte gives Altered, and the sealed contract is valid again", a
   await expect(digests).toContainText("Failed");
   await expect(page.locator("#check-2")).toHaveAttribute("data-state", "pass");
   await expect(page.locator("#details")).toBeEmpty();
-  expect(await fills(page, "current")).not.toEqual(await fills(page, "sealed"));
+  const [sealed, current] = [await fills(page, "sealed"), await fills(page, "current")];
+  const warm = /^hsl\((\d|[12]\d) /;
+  current.forEach((fill, x) => expect(warm.test(fill)).toBe(fill !== sealed[x]));
+  expect(current.filter((fill) => warm.test(fill)).length).toBeGreaterThan(50);
 
   await intact.click();
   await expect(verdictOf(page)).toHaveText("Valid");
@@ -140,34 +143,88 @@ test("the visitor's files are never mixed with the sample", async ({ page }) => 
   await expect(page.locator("#verdict")).toContainText("the file, its proof");
 });
 
-test("files can be dropped anywhere, and two for the same part are refused", async ({ page }) => {
-  const drop = (names) =>
-    page.evaluate((files) => {
+/** Drop files beside the zone. With a button, press it just before, in the same instant. */
+const drop = (page, files, button = null) =>
+  page.evaluate(
+    ([dropped, pressed]) => {
       const dataTransfer = new DataTransfer();
-      for (const [name, content] of files) dataTransfer.items.add(new File([content], name));
-      const event = new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true });
-      document.querySelector("footer").dispatchEvent(event);
-      return event.defaultPrevented;
-    }, names);
-  const text = (path) => [path.split("/").pop(), readFileSync(path, "utf8")];
-  expect(await drop([["a.txt", "a"], ["b.txt", "b"]])).toBe(true);
-  await expect(page.locator("#files-note")).toContainText("Nothing was taken");
-  await expect(page.locator("#name-file")).toContainText("€48,000");
-  await drop([["contract.txt", "other"], text(PROOF), text(KEY)]);
+      for (const [name, content] of dropped) dataTransfer.items.add(new File([content], name));
+      if (pressed !== null) document.getElementById(pressed).click();
+      return ["dragover", "drop"].map((type) => {
+        const event = new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true });
+        document.querySelector("footer").dispatchEvent(event);
+        return event.defaultPrevented;
+      });
+    },
+    [files, button],
+  );
+const text = (path) => [path.split("/").pop(), readFileSync(path, "utf8")];
+
+test("files can be dropped anywhere on the page", async ({ page }) => {
+  // Not prevented, either event would let the browser open the file in place of the page.
+  const dropped = await drop(page, [["contract.txt", "other"], text(PROOF), text(KEY)]);
+  expect(dropped).toEqual([true, true]);
   await expect(verdictOf(page)).toHaveText("Altered");
-  await expect(page.locator("#files-note")).toBeEmpty();
-  await drop([text(CONTRACT)]);
+  await drop(page, [text(CONTRACT)]);
   await expect(verdictOf(page)).toHaveText("Valid");
 });
 
+test("two files for the same part are refused, and no verdict stays", async ({ page }) => {
+  await drop(page, [["a.txt", "a"], ["b.txt", "b"], text(PROOF), text(KEY)], "altered");
+  await page.waitForTimeout(500); // the check under way ends, and must say nothing
+  await expect(verdictOf(page)).toHaveText("Not checked");
+  await expect(page.locator("#files-note")).toContainText("Nothing was taken");
+  await expect(page.locator(".checks [data-state=none]")).toHaveCount(4);
+  await expect(page.locator(".files .missing")).toHaveCount(3);
+  await expect(page.locator(".switch [aria-pressed=true]")).toHaveCount(0);
+});
+
+test("a check under way says nothing once another file is chosen", async ({ page }) => {
+  await drop(page, [text(CONTRACT)], "altered");
+  await page.waitForTimeout(500);
+  await expect(verdictOf(page)).toHaveText("Not checked yet");
+});
+
+test("a file moved since it was chosen gives no verdict", async ({ page }, info) => {
+  const path = info.outputPath("contract.txt");
+  writeFileSync(path, readFileSync(CONTRACT));
+  await page.locator("#choose-file").setInputFiles(path);
+  await expect(page.locator("#name-file")).toHaveText("contract.txt");
+  renameSync(path, `${path}.moved`);
+  await page.locator("#choose-proof").setInputFiles(PROOF);
+  await page.locator("#choose-key").setInputFiles(KEY);
+  await expect(verdictOf(page)).toHaveText("No verdict");
+});
+
+test("the name of a chosen file cannot reorder the page, and can be chosen again", async ({
+  page,
+}) => {
+  await page.locator("#choose-file").setInputFiles(file("a\u202eb.txt", Buffer.from("a")));
+  await expect(page.locator("#name-file")).toHaveText("a\\u{202e}b.txt");
+  await expect(page.locator("#choose-file")).toHaveValue("");
+});
+
 test("a file changed during a check can be checked at once", async ({ page }) => {
-  const large = file("large.bin", Buffer.alloc(40 * 2 ** 20));
+  test.slow();
+  const CHUNKS = 40; // long enough for the second check to end well before
+  await page.evaluate(() => {
+    const read = Blob.prototype.arrayBuffer;
+    window.chunks = 0;
+    Blob.prototype.arrayBuffer = function () {
+      if (this.size === 2 ** 20) window.chunks += 1;
+      return read.call(this);
+    };
+  });
+  const large = file("large.bin", Buffer.alloc(CHUNKS * 2 ** 20));
   await page.locator("#choose-all").setInputFiles([large, read(PROOF), read(KEY)]);
   await expect(verdictOf(page)).toHaveText("Checking…");
   await page.locator("#choose-file").setInputFiles(CONTRACT);
   await expect(verdictOf(page)).toHaveText("Valid");
   // The first check ends later, and must not replace the verdict.
-  await page.waitForTimeout(1500);
+  const chunks = () => page.evaluate(() => window.chunks);
+  expect(await chunks()).toBeLessThan(CHUNKS);
+  await expect.poll(chunks, { timeout: 25_000 }).toBe(CHUNKS);
+  await page.waitForTimeout(1000); // the last chunk is hashed
   await expect(verdictOf(page)).toHaveText("Valid");
 });
 
@@ -199,6 +256,7 @@ test("a file name in a proof cannot add anything to the page", async ({ page }) 
   await expect(verdict).toContainText("Valid");
   const name = page.locator("#details bdi.name");
   await expect(name).toContainText(`<img src=x>” \\u{202e}${claim}`);
+  await expect(page.locator("#details")).toContainText("Anyone could have changed it");
   // Alone in a frame that nothing gets out of, away from the lines of the report.
   await expect(page.locator(".tool p", { hasText: "This page checked" })).toHaveCount(0);
   await expect(name).toHaveCSS("overflow", "auto");

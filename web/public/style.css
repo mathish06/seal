@@ -212,11 +212,11 @@ h3 {
   content: "";
 }
 
-/* A name comes from someone else: it stays on its line, whatever it holds. */
+/* A name can come from someone else: shown whole, but it never leaves its place. */
 .files bdi {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-height: 5rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 
 .files .missing {
@@ -509,6 +509,10 @@ section.first {
   font-weight: 620;
   text-anchor: middle;
   fill: var(--ink);
+}
+
+.tree .beside {
+  text-anchor: start;
 }
 
 .steps {

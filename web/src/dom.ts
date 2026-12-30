@@ -2,7 +2,7 @@
 import { concatBytes } from "@noble/hashes/utils.js";
 
 import type { Digests } from "./digests.js";
-import type { Report } from "./report.js";
+import { type Report, sameContent } from "./report.js";
 import { paint } from "./strip.js";
 
 const WORDS = { VALID: "Valid", ALTERED: "Altered", "NO VERDICT": "No verdict" } as const;
@@ -29,6 +29,7 @@ export function show(report: Report): void {
     empty("sealed", "current");
   } else {
     const { sealed, current } = report.digests;
+    if (sameContent(sealed, current)) mark(0, "pass"); // only the size in the proof is wrong
     paint(byId("sealed", HTMLElement), row(sealed));
     paint(byId("current", HTMLElement), row(current), row(sealed));
   }

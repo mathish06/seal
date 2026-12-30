@@ -36,7 +36,8 @@ page reads them, does not check them, and says so. An unsigned proof is always r
   verifier on your own computer.
 - The files you check stay in the browser: nothing in the page sends them. A content security
   policy also blocks requests, images, frames and forms, but not every way out: a script could
-  still leave the page, use WebRTC, or load a script or style from its own site.
+  still leave the page, use WebRTC, or load a script, style or font from its own
+  site.
 
 ## The sample contract
 
