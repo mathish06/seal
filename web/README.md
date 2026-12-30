@@ -2,7 +2,7 @@
 
 A static site that checks a sealed file in the browser. It opens on a sealed contract: change
 one byte, and the verdict goes from `Valid` to `Altered`. Visitors can also drop their own
-file, with its proof and the public key of the log.
+file, with its proof and the public key of the log, or seal a file.
 
 ```bash
 npm ci
@@ -30,11 +30,25 @@ page reads them, does not check them, and says so. An unsigned proof is always r
 - SHA-256 and BLAKE3 come from `@noble/hashes`. Only its version 1.0.0 was audited, without
   its BLAKE3. SLH-DSA comes from `@noble/post-quantum`, which has had no independent audit.
 
+## What it seals
+
+`src/seal.ts` writes the proof that `seal file` would write for a log of one entry, without a
+signature: same format, same bytes, as a test against the frozen vectors checks. The salt comes
+from `crypto.getRandomValues`. The proof only leaves the page as a download.
+
+Such a proof never says who made it, and has no date until `seal upgrade` gives it one, from
+FreeTSA at once and from Bitcoin a few hours later. The checker of the page always refuses it,
+since nobody signed it. `seal verify` and the standalone verifier refuse it too, unless given
+`--allow-unsigned`.
+
+The proof holds the salt and is an ordinary download: unlike the command line, the page cannot
+make it readable by its owner only. The browser can also change its name.
+
 ## Limits
 
 - **You trust the site that serves the page.** When the answer matters, run the standalone
   verifier on your own computer.
-- The files you check stay in the browser: nothing in the page sends them. A content security
+- The files you check or seal stay in the browser: nothing in the page sends them. A content security
   policy also blocks requests, images, frames and forms, but not every way out: a script could
   still leave the page, use WebRTC, or load a script, style or font from its own
   site.

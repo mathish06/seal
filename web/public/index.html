@@ -13,7 +13,7 @@
     <meta name="referrer" content="no-referrer" />
     <meta name="color-scheme" content="dark" />
     <title>Seal: is this still the file that was sealed?</title>
-    <meta name="description" content="Check in your browser that a file is the one that was sealed, byte for byte." />
+    <meta name="description" content="Seal a file in your browser, or check that it is the one that was sealed, byte for byte." />
     <link rel="stylesheet" href="style.css" />
     <script type="module" src="page.js"></script>
   </head>
@@ -22,6 +22,7 @@
       <div class="wrap">
         <a class="brand" href="index.html">Seal</a>
         <nav aria-label="Site">
+          <a href="#seal">Seal a file</a>
           <a href="#how">How it works</a>
           <a href="#security">Security</a>
           <a href="#limits">Limits</a>
@@ -127,6 +128,44 @@
         of the two digests as colours.
       </p>
 
+      <section id="seal" aria-labelledby="seal-title">
+        <div class="intro">
+          <h2 id="seal-title">Seal a file of your own</h2>
+          <p>
+            Your browser computes the digests and writes the proof. The file is sent nowhere, and
+            neither is the proof.
+          </p>
+        </div>
+        <div class="tool">
+          <div id="seal-drop" class="drop">
+            <label class="pick">Choose a file to seal<input id="choose-seal" type="file" /></label>
+            <p id="seal-note" class="seal-note" role="status"></p>
+            <div id="seal-result" class="seal-result" hidden>
+              <bdi id="seal-name" class="name"></bdi>
+              <a id="seal-download" class="pick">Download the proof</a>
+            </div>
+          </div>
+          <ul class="advice">
+            <li class="bitcoin">
+              <strong>It has no date yet.</strong> The time in it is the one of your computer,
+              which proves nothing. Run <code>seal upgrade</code> on the proof, with the
+              <a href="https://github.com/mathish06/seal#quick-start">command line</a>, to have it
+              dated by a time-stamping authority, then again a few hours later for Bitcoin.
+            </li>
+            <li class="signature">
+              <strong>It is not signed.</strong> No log vouches for it, so the checker above refuses
+              it, and nothing says who made it. Check it with
+              <code>seal verify FILE PROOF --allow-unsigned</code>.
+            </li>
+            <li class="file">
+              <strong>Keep it, and keep it private.</strong> It holds the salt. Without it, the file
+              can never be checked again. With it, anyone can test guesses about the content.
+              Move it out of a shared download folder.
+            </li>
+          </ul>
+        </div>
+      </section>
+
       <section id="how" aria-labelledby="how-title">
         <div class="intro">
           <h2 id="how-title">One file, tied to everything around it</h2>
@@ -211,7 +250,10 @@
           </div>
           <div>
             <dt>Edit the date in a proof</dt>
-            <dd class="file"><strong>Refused.</strong> The signature no longer matches.</dd>
+            <dd class="file">
+              <strong>Refused</strong> if a log signed it: the signature no longer matches. In an
+              unsigned proof, anyone can change the time: only its anchors date it.
+            </dd>
           </div>
           <div>
             <dt>Make a false proof with one's own key</dt>
@@ -265,7 +307,8 @@
           <ul>
             <li>Not independently audited yet. Do not rely on Seal for legal evidence today.</li>
             <li>
-              Files are sealed with the command line. Sealing from this page is not possible yet.
+              A proof made on this page is never signed, and has no date before
+              <code>seal upgrade</code>. For a proof signed by a log, seal with the command line.
             </li>
             <li>
               You rely on the site that serves this page. When the answer matters, use the
