@@ -291,7 +291,7 @@ Chaque jalon est livré et testé avant le suivant. Il est fini quand son critè
 
    Fini quand : le dépôt est public, le scan ne remonte rien (les jetons FreeTSA publics des vecteurs de test sont listés dans `.gitleaksignore`), le site est en ligne et `main` refuse un merge dont un check échoue.
 
-**Conventions** : `main` toujours verte, une branche par jalon, Conventional Commits, CI GitHub Actions (ruff, mypy strict, pytest + hypothesis), une issue par tâche, un milestone GitHub par jalon. Dépôt privé jusqu'à l'étape « Publication » ; d'ici là, le hook pre-push local compense en partie l'absence de protection de branche, et on vérifie que la CI est verte avant tout merge.
+**Conventions** : `main` toujours verte, une branche par jalon, Conventional Commits, CI GitHub Actions (ruff, mypy strict, pytest + hypothesis), une issue par tâche, un milestone GitHub par jalon. Dépôt public et `main` protégée depuis le 2026-12-30 : tout passe par une PR, dont les checks `quality`, `web` et `security` doivent être verts. Le hook pre-push local lance une partie de ces contrôles avant l'envoi.
 
 ## 8. Décisions ouvertes
 

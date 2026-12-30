@@ -397,7 +397,7 @@ Indicative figures, measured on one development machine; they vary with hardware
 | 3. Signatures | SLH-DSA signed tree heads, offline verification with a public key | ✅ Done |
 | 4. Anchoring | OpenTimestamps (Bitcoin) and RFC 3161 time-stamping, `seal upgrade` | ✅ Done |
 | 5. Service | HTTP log server, `seal file --server`, and a standalone verifier (Apache-2.0) | ✅ Done |
-| 6. Web | [Browser demo](web/README.md) with client-side hashing and verification | In progress: ready, published by CI once this repository is public |
+| 6. Web | [Browser demo](web/README.md) with client-side hashing and verification, [online](https://mathish06.github.io/seal/) | ✅ Done |
 
 The target design is documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (in French).
 

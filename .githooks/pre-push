@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Partial stand-in for branch protection while the repository is private.
+# Runs part of the CI checks before a push, to learn of a failure earlier.
 # Enable once per clone: git config core.hooksPath .githooks
 #
 # Each pushed commit is exported to a clean directory and checked there, so uncommitted
